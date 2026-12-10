@@ -1,4 +1,4 @@
-name: Web CI
+name: Web CI + Android APK
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,5 +28,53 @@ jobs:
         with:
           name: autiq-garage-web
           path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3g
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Build web bundle
+        run: npm run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: >-
+            cmdline-tools;latest
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
+      - name: Bootstrap Gradle wrapper
+        working-directory: autiq-android
+        run: |
+          gradle wrapper --gradle-version 8.10.2 --distribution-type bin
+          ls -la gradle/wrapper
+      - name: Build debug APK
+        working-directory: autiq-android
+        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Verify APK
+        working-directory: autiq-android
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK"
+          ls -lh "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$APK" | grep -E "package:|application-label:" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autiq-garage-debug-apk
+          path: autiq-android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

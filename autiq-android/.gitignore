@@ -1,0 +1,14 @@
+.gradle/
+.idea/
+build/
+local.properties
+*.iml
+app/build/
+# Gradle wrapper is generated per-machine by `gradle wrapper` so we keep
+# the jar out of git. The web-ci workflow and the autiq-android/README
+# tell the user how to materialise it.
+gradle/wrapper/gradle-wrapper.jar
+gradlew
+gradlew.bat
+# Web bundle is copied in at build time; shipping it here would drift.
+app/src/main/assets/web/
