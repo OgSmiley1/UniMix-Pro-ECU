@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ink">#FF0A1417</color>
+    <color name="ink_surface">#FF0F1A1E</color>
+    <color name="signal_teal">#FF65D6C2</color>
+    <color name="fog">#FF9EB7BF</color>
+</resources>

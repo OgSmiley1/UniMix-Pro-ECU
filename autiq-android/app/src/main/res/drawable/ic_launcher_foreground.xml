@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Ground signal line -->
+    <path
+        android:pathData="M18,70 L90,70"
+        android:strokeColor="#3365D6C2"
+        android:strokeWidth="1.2" />
+    <!-- Original AutiQ signal-path 'A' glyph -->
+    <path
+        android:pathData="M20,70 L34,70 L41,56 L48,70 L62,38 L76,70 L84,56 L92,70"
+        android:strokeColor="#65D6C2"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M62,38 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
+        android:fillColor="#65D6C2" />
+</vector>
