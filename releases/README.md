@@ -1,0 +1,12 @@
+# AutiQ Garage APKs
+
+GitHub Actions is blocked on this account by a billing lock and releases
+cannot be created from the build session, so verified builds are kept here.
+
+| File | Version | Built from | SHA-256 |
+| --- | --- | --- | --- |
+| AutiQ-Garage-0.2.0.apk | versionCode 2 · 0.2.0 · debug-signed | 2757f15 | `acb8140e5ed36b30655190b4732c79a53058759f04a0a057dde2b0b56c4d62ad` |
+
+Package `com.autiq.garage`, minSdk 23 (Android 6), targetSdk 34.
+If Android refuses to install over an older AutiQ build, uninstall that one first
+(different debug signing key).
