@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Dtc, describeDtc } from '../../lib/obd/dtc';
+import type { FreezeFrame } from '../../lib/obd/modes';
 
 interface Props {
   stored: Dtc[];
@@ -8,6 +9,9 @@ interface Props {
   busy: boolean;
   onRead: () => void;
   onClear: () => Promise<void> | void;
+  /** undefined = not read yet, null = the ECU holds no freeze frame. */
+  freezeFrame?: FreezeFrame | null;
+  onReadFreezeFrame?: () => void;
 }
 
 const chip = (kind: Dtc['kind']) => {
@@ -16,7 +20,7 @@ const chip = (kind: Dtc['kind']) => {
   return { c: '#9EB7BF', bg: '#1D262A', label: 'PERMANENT' };
 };
 
-export const DtcPanel: React.FC<Props> = ({ stored, pending, permanent, busy, onRead, onClear }) => {
+export const DtcPanel: React.FC<Props> = ({ stored, pending, permanent, busy, onRead, onClear, freezeFrame, onReadFreezeFrame }) => {
   const all = [...stored, ...pending, ...permanent];
   const [confirming, setConfirming] = useState(false);
 
@@ -146,6 +150,51 @@ export const DtcPanel: React.FC<Props> = ({ stored, pending, permanent, busy, on
             );
           })}
         </ul>
+      )}
+      {onReadFreezeFrame && (
+        <div className="mt-6 rounded-2xl p-4" style={{ background: '#0F1A1E', border: '1px solid rgba(101,214,194,0.08)' }}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-[10px] font-black tracking-[0.3em] uppercase" style={{ color: '#D9E6EA' }}>
+                Freeze frame (Mode 02)
+              </h3>
+              <p className="text-[10px] mt-1" style={{ color: '#6B8A95' }}>
+                Engine conditions saved at the moment the fault was set. Read it before clearing: clearing erases it.
+              </p>
+            </div>
+            <button
+              onClick={onReadFreezeFrame}
+              disabled={busy}
+              className="px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase disabled:opacity-40"
+              style={{ background: '#1D2F35', color: '#D9E6EA', border: '1px solid rgba(101,214,194,0.2)' }}
+            >
+              Read freeze frame
+            </button>
+          </div>
+          {freezeFrame === null && (
+            <p className="mt-3 text-[11px]" style={{ color: '#9EB7BF' }}>
+              No freeze frame stored. That is normal when there is no stored fault.
+            </p>
+          )}
+          {freezeFrame && (
+            <div className="mt-3">
+              <div className="text-[11px]" style={{ color: '#F2B64A' }}>
+                Triggered by <span className="font-mono font-black">{freezeFrame.dtc}</span>
+                {freezeFrame.ecu ? ` · ECU ${freezeFrame.ecu}` : ''}
+              </div>
+              <div className="mt-2 grid grid-cols-2 md:grid-cols-3 gap-2">
+                {freezeFrame.values.map((v) => (
+                  <div key={v.pid} className="rounded-xl p-2" style={{ background: '#132124' }}>
+                    <div className="text-[9px] font-mono tracking-widest uppercase" style={{ color: '#6B8A95' }}>{v.name}</div>
+                    <div className="text-[13px] font-black" style={{ color: '#E7F8F4' }}>
+                      {v.value === null ? '—' : `${v.value} ${v.unit}`}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
     </section>
   );

@@ -8,6 +8,8 @@ interface Props {
   traces: Record<number, number[]>;
   lastTickAt: number;
   redline: number;
+  /** True when the link is not live: every value is a last-known value. */
+  linkDown?: boolean;
 }
 
 const PID = {
@@ -26,8 +28,10 @@ const PID = {
   FUEL: 0x2f,
 };
 
-export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redline }) => {
+export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redline, linkDown = false }) => {
   const fresh = (pid: number) => lastTickAt - (readings[pid]?.ts ?? 0);
+  // Slow-tier values refresh every few seconds; older than 8 s means stale.
+  const stale = (pid: number) => linkDown || !readings[pid] || fresh(pid) > 8000;
   const val = (pid: number) => (readings[pid]?.ok ? readings[pid].value : null);
 
   const coolant = val(PID.COOLANT);
@@ -44,6 +48,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
         }}
       >
         <div className="grid md:grid-cols-[1.1fr_1fr] gap-6 items-center">
+          <div style={{ opacity: linkDown ? 0.38 : 1, transition: 'opacity 200ms' }}>
           <TachArc
             rpm={val(PID.RPM) as number | null}
             speed={val(PID.SPEED) as number | null}
@@ -51,6 +56,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
             coolant={coolant as number | null}
             redline={redline}
           />
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <InstrumentCard
               label="Throttle"
@@ -59,6 +65,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={0}
               max={100}
               freshnessMs={fresh(PID.TP)}
+              stale={stale(PID.TP)}
               trace={traces[PID.TP] || []}
               tone="teal"
             />
@@ -69,6 +76,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={0}
               max={100}
               freshnessMs={fresh(PID.LOAD)}
+              stale={stale(PID.LOAD)}
               trace={traces[PID.LOAD] || []}
               tone="teal"
             />
@@ -79,6 +87,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={0}
               max={200}
               freshnessMs={fresh(PID.MAF)}
+              stale={stale(PID.MAF)}
               trace={traces[PID.MAF] || []}
               tone="teal"
             />
@@ -89,6 +98,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={-20}
               max={80}
               freshnessMs={fresh(PID.IAT)}
+              stale={stale(PID.IAT)}
               trace={traces[PID.IAT] || []}
               tone="ink"
             />
@@ -99,6 +109,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={-25}
               max={25}
               freshnessMs={fresh(PID.STFT)}
+              stale={stale(PID.STFT)}
               trace={traces[PID.STFT] || []}
               tone={(val(PID.STFT) ?? 0) > 15 || (val(PID.STFT) ?? 0) < -15 ? 'amber' : 'teal'}
             />
@@ -109,6 +120,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={-25}
               max={25}
               freshnessMs={fresh(PID.LTFT)}
+              stale={stale(PID.LTFT)}
               trace={traces[PID.LTFT] || []}
               tone={(val(PID.LTFT) ?? 0) > 15 || (val(PID.LTFT) ?? 0) < -15 ? 'amber' : 'teal'}
             />
@@ -119,6 +131,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={-10}
               max={50}
               freshnessMs={fresh(PID.ADV)}
+              stale={stale(PID.ADV)}
               trace={traces[PID.ADV] || []}
               tone="ink"
             />
@@ -129,6 +142,7 @@ export const Dashboard: React.FC<Props> = ({ readings, traces, lastTickAt, redli
               min={0}
               max={100}
               freshnessMs={fresh(PID.FUEL)}
+              stale={stale(PID.FUEL)}
               trace={traces[PID.FUEL] || []}
               tone="ink"
               showTrace={false}

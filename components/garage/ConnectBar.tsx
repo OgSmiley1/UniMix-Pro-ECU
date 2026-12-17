@@ -2,6 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { WebBluetoothTransport } from '../../lib/transport/web-bluetooth';
 import { WebSerialTransport } from '../../lib/transport/web-serial';
 import { DemoTransport } from '../../lib/transport/demo';
+import { Elm327 } from '../../lib/obd/elm327';
+import { autoFindAdapter } from '../../lib/obd/selftest';
+import type { LinkStatus } from '../../lib/obd/session';
+
+/** The simulated adapter exists for development and tests only, never in a release build. */
+const SHOW_DEMO = import.meta.env.DEV;
 import {
   AndroidBluetoothTransport,
   PairedDevice,
@@ -16,6 +22,9 @@ interface Props {
   voltage: number;
   onConnect: (t: Transport) => void;
   onDisconnect: () => void;
+  link?: LinkStatus;
+  onReconnect?: () => void;
+  onSelfTest?: () => void;
 }
 
 export const ConnectBar: React.FC<Props> = ({
@@ -26,6 +35,9 @@ export const ConnectBar: React.FC<Props> = ({
   voltage,
   onConnect,
   onDisconnect,
+  link,
+  onReconnect,
+  onSelfTest,
 }) => {
   const ble = WebBluetoothTransport.available();
   const serial = WebSerialTransport.available();
@@ -33,6 +45,54 @@ export const ConnectBar: React.FC<Props> = ({
   const [showPicker, setShowPicker] = useState(false);
   const [paired, setPaired] = useState<PairedDevice[]>([]);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [finding, setFinding] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  // Countdown for the next automatic reconnect attempt.
+  useEffect(() => {
+    if (link?.state !== 'reconnecting') return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [link?.state]);
+
+  /** Try every paired device (likely adapters first) and connect to the first real ELM327. */
+  const autoFind = async () => {
+    setPickerError(null);
+    const ok = await AndroidBluetoothTransport.requestPermissions();
+    if (!ok) {
+      setPickerError('Bluetooth permission denied — grant it in Android settings and retry.');
+      return;
+    }
+    const list = AndroidBluetoothTransport.listPairedDevices();
+    if (list.length === 0) {
+      setPickerError('No paired devices. Pair the ELM327 in Android Bluetooth settings first (PIN 1234 or 0000).');
+      setShowPicker(true);
+      setPaired([]);
+      return;
+    }
+    const found = await autoFindAdapter(
+      list,
+      async (d) => {
+        const t = new AndroidBluetoothTransport(d);
+        await t.connect();
+        try {
+          const elm = new Elm327(t);
+          const r = await elm.send('ATI', { timeoutMs: 2500 });
+          return r.text;
+        } finally {
+          await t.disconnect().catch(() => undefined);
+        }
+      },
+      (d, i, n) => setFinding(`Trying ${d.name || d.address} (${i + 1}/${n})`),
+    );
+    setFinding(null);
+    if (found) onConnect(new AndroidBluetoothTransport(found.device));
+    else {
+      setPickerError('No paired device answered like an ELM327. Is the adapter plugged in with the ignition ON?');
+      setPaired(list);
+      setShowPicker(true);
+    }
+  };
 
   const openPairedPicker = async () => {
     setPickerError(null);
@@ -71,15 +131,16 @@ export const ConnectBar: React.FC<Props> = ({
         <span
           className="w-2 h-2 rounded-full"
           style={{
-            background: connected ? '#65D6C2' : '#4B6670',
-            boxShadow: connected ? '0 0 10px rgba(101,214,194,0.6)' : 'none',
+            background: linkColor(connected, link),
+            boxShadow: connected && link?.state === 'live' ? '0 0 10px rgba(101,214,194,0.6)' : 'none',
           }}
         />
         <span
           className="text-[9px] font-black tracking-[0.25em] uppercase"
-          style={{ color: connected ? '#65D6C2' : '#6B8A95' }}
+          style={{ color: linkColor(connected, link) }}
+          role="status"
         >
-          {connected ? 'Adapter linked' : 'Disconnected'}
+          {linkLabel(connected, link, now)}
         </span>
       </div>
 
@@ -105,16 +166,31 @@ export const ConnectBar: React.FC<Props> = ({
       </div>
 
       <div className="flex items-center gap-2 flex-wrap">
-        {!connected && (
+        {finding && (
+          <span className="text-[10px] font-mono" style={{ color: '#9EB7BF' }}>
+            {finding}
+          </span>
+        )}
+        {!connected && !finding && (
           <>
+            {android && (
+              <button
+                onClick={autoFind}
+                className="px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase"
+                style={{ background: '#65D6C2', color: '#0B1518' }}
+                title="Try each paired Bluetooth device and connect to the first ELM327 that answers"
+              >
+                Auto-find
+              </button>
+            )}
             {android && (
               <button
                 onClick={openPairedPicker}
                 className="px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase"
-                style={{ background: '#65D6C2', color: '#0B1518' }}
-                title="Classic Bluetooth SPP — works with cheap ELM327 clones"
+                style={{ background: '#1D2F35', color: '#D9E6EA', border: '1px solid rgba(101,214,194,0.2)' }}
+                title="Classic Bluetooth SPP — pick the adapter from your paired devices"
               >
-                Pair SPP
+                Pick device
               </button>
             )}
             <button
@@ -134,15 +210,35 @@ export const ConnectBar: React.FC<Props> = ({
             >
               Connect USB
             </button>
+            {SHOW_DEMO && (
             <button
               onClick={() => onConnect(new DemoTransport())}
               className="px-3 py-2 rounded-xl text-[9px] font-mono tracking-widest uppercase"
               style={{ background: 'transparent', color: '#6B8A95', border: '1px dashed rgba(107,138,149,0.3)' }}
               title="Simulated adapter — demo only, clearly labelled"
             >
-              Demo mode
+              Demo (dev build)
             </button>
+            )}
           </>
+        )}
+        {connected && link && link.state !== 'live' && onReconnect && (
+          <button
+            onClick={onReconnect}
+            className="px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase"
+            style={{ background: '#F2B64A', color: '#0B1518' }}
+          >
+            Reconnect now
+          </button>
+        )}
+        {connected && link?.state === 'live' && onSelfTest && (
+          <button
+            onClick={onSelfTest}
+            className="px-4 py-2 rounded-xl text-[10px] font-black tracking-widest uppercase"
+            style={{ background: '#1D2F35', color: '#D9E6EA', border: '1px solid rgba(101,214,194,0.2)' }}
+          >
+            Self-test
+          </button>
         )}
         {connected && (
           <button
@@ -209,5 +305,22 @@ export const ConnectBar: React.FC<Props> = ({
     </div>
   );
 };
+
+export function linkLabel(connected: boolean, link: LinkStatus | undefined, now: number): string {
+  if (!connected) return 'Disconnected';
+  if (!link || link.state === 'live') return 'Live';
+  if (link.state === 'reconnecting') {
+    const s = link.nextRetryAt ? Math.max(0, Math.ceil((link.nextRetryAt - now) / 1000)) : 0;
+    return s > 0 ? `Reconnecting · try ${link.attempt} in ${s}s` : `Reconnecting · try ${link.attempt}`;
+  }
+  return 'Disconnected · values stale';
+}
+
+function linkColor(connected: boolean, link: LinkStatus | undefined): string {
+  if (!connected) return '#6B8A95';
+  if (!link || link.state === 'live') return '#65D6C2';
+  if (link.state === 'reconnecting') return '#F2B64A';
+  return '#F26A6A';
+}
 
 export default ConnectBar;

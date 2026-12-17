@@ -66,6 +66,33 @@ export function decodeDtcList(
 }
 
 /**
+ * Decode the DTCs in one Mode 03/07/0A response message.
+ *
+ * On CAN the response is `4x <count> <pairs…>`. On K-line / KWP / J1850 it
+ * is `4x <pairs…>` with no count byte (each line is its own message, padded
+ * with 00 00). Deciding by protocol avoids the old odd/even heuristic, which
+ * dropped the first code of K-line replies such as `43 13 49 52 01 00 00`
+ * (P1349 + C1201). Zero pairs are padding, not "P0000".
+ */
+export function dtcsFromResponse(
+  raw: number[],
+  kind: DtcKind,
+  ecu: string | undefined,
+  can: boolean,
+): Dtc[] {
+  if (raw.length < 2) return [];
+  const pairs = can ? raw.slice(2) : raw.slice(1);
+  const out: Dtc[] = [];
+  for (let i = 0; i + 1 < pairs.length; i += 2) {
+    if (pairs[i] === 0 && pairs[i + 1] === 0) continue; // padding
+    const code = decodeDtc(pairs[i], pairs[i + 1]);
+    if (!code) continue;
+    out.push({ code, raw: (pairs[i] << 8) | pairs[i + 1], domain: code[0] as DtcDomain, ecu, kind });
+  }
+  return out;
+}
+
+/**
  * Lookup table for DTCs this app explains in human language. We only
  * include SAE generic codes (P00xx–P0Fxx) and well-documented Toyota
  * manufacturer codes; anything else is shown with its raw code and

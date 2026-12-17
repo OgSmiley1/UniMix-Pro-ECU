@@ -4,7 +4,14 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
+import java.io.File
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import java.io.InputStream
@@ -173,6 +180,69 @@ class BluetoothSppBridge(
             emit("disconnected", "{}")
         }
     }
+
+    /**
+     * Save a text file (drive-log CSV) where the user can find it.
+     * Android 10+: the public Downloads folder through MediaStore, no
+     * permission needed. Older: the app's own Downloads folder.
+     */
+    @JavascriptInterface
+    fun saveFile(name: String, mime: String, text: String): String {
+        val safe = sanitize(name)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val resolver = activity.contentResolver
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return error("Could not create the file in Downloads")
+                resolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+                    ?: return error("Could not write the file")
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                ok(JSONObject().put("where", "Downloads/$safe"))
+            } else {
+                val dir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: return error("Storage not available")
+                dir.mkdirs()
+                val f = File(dir, safe)
+                f.writeText(text, Charsets.UTF_8)
+                ok(JSONObject().put("where", f.absolutePath))
+            }
+        } catch (t: Throwable) {
+            error(t.message ?: "save failed")
+        }
+    }
+
+    /** Open the Android share sheet (WhatsApp, Drive, email...) for a text file. */
+    @JavascriptInterface
+    fun shareFile(name: String, mime: String, text: String): String {
+        return try {
+            val dir = File(activity.cacheDir, "exports").apply { mkdirs() }
+            val f = File(dir, sanitize(name))
+            f.writeText(text, Charsets.UTF_8)
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", f)
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, f.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.runOnUiThread {
+                activity.startActivity(Intent.createChooser(send, "Share drive log"))
+            }
+            ok(JSONObject().put("where", "share sheet"))
+        } catch (t: Throwable) {
+            error(t.message ?: "share failed")
+        }
+    }
+
+    private fun sanitize(name: String): String =
+        name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(120).ifEmpty { "export.csv" }
 
     private fun emit(type: String, payloadJson: String) {
         webView.post {

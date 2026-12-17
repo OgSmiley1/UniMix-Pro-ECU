@@ -85,10 +85,14 @@ export class Elm327 {
   private _protocol: Protocol = 'unknown';
   private _adapterId = '';
   private _voltage = 0;
+  private _header = '7DF';
+  /** Append "1" to Mode 01 requests: the adapter returns as soon as one ECU answers. */
+  private oneReply = false;
   private emitter = new Emitter<{
     frame: ElmFrame;
     log: { dir: 'tx' | 'rx'; text: string; at: number };
     protocol: Protocol;
+    lost: string;
   }>();
 
   constructor(readonly transport: Transport) {}
@@ -112,13 +116,59 @@ export class Elm327 {
   onProtocol(cb: (p: Protocol) => void) {
     return this.emitter.on('protocol', cb);
   }
+  /** Fires when the transport reports the link dropped. */
+  onLost(cb: (reason: string) => void) {
+    return this.emitter.on('lost', cb);
+  }
+
+  /** Request header currently in use ("7DF" = all computers, "7E0" = engine). */
+  get currentHeader() {
+    return this._header;
+  }
+
+  /** True when the engine-only + one-reply fast path is active. */
+  get fastPath() {
+    return this._header === '7E0' && this.oneReply;
+  }
+
+  /**
+   * Fast live polling. On functional address 7DF every computer that knows a
+   * PID answers, so the adapter waits out its whole timeout after each
+   * request (on a Lexus the gearbox answers too: ~0.2 s per PID). Talking to
+   * the engine only (7E0) and appending "1" ("expect one reply") lets the
+   * adapter return immediately. Each step is tested and dropped if this
+   * adapter or car does not support it.
+   */
+  async enableFastPath(): Promise<{ engineOnly: boolean; oneReply: boolean }> {
+    if (!/CAN 11/.test(this._protocol) && this._protocol !== 'auto') {
+      return { engineOnly: false, oneReply: false };
+    }
+    await this.send('ATAT2').catch(() => null);
+    const okFrom7E8 = (r: ElmResponse | null) =>
+      !!r && !r.error && r.frames.some((f) => f.service === 0x41 && f.pid === 0x00 && (!f.ecu || f.ecu === '7E8'));
+    await this.setHeader('7E0').catch(() => null);
+    const engineOnly = okFrom7E8(await this.pid(0x01, 0x00).catch(() => null));
+    if (!engineOnly) {
+      await this.setHeader('7DF').catch(() => null);
+      return { engineOnly: false, oneReply: false };
+    }
+    this.oneReply = true;
+    const oneReply = okFrom7E8(await this.pid(0x01, 0x00).catch(() => null));
+    if (!oneReply) this.oneReply = false;
+    return { engineOnly, oneReply };
+  }
 
   async open(): Promise<void> {
     this.offData = this.transport.onData((b) => this.onData(b));
     this.offState = this.transport.onState((s) => {
-      if (s === 'disconnected' || s === 'error') this.failAll('Transport lost');
+      if (s === 'disconnected' || s === 'error') {
+        this.failAll('Transport lost');
+        this.emitter.emit('lost', s);
+      }
     });
     // Classic ELM327 initialization sequence.
+    this._header = '7DF';
+    this.oneReply = false;
     await this.send('ATZ', { timeoutMs: 3000 });
     await this.send('ATE0'); // echo off
     await this.send('ATL0'); // linefeeds off
@@ -138,6 +188,17 @@ export class Elm327 {
       const v = parseFloat(rv.text.replace(/[^\d.]/g, ''));
       if (!Number.isNaN(v)) this._voltage = v;
     }
+  }
+
+  /** Re-read the detected protocol (after the first request, "auto" resolves to the real one). */
+  async refreshProtocol(): Promise<Protocol> {
+    const dpn = await this.send('ATDPN').catch(() => null);
+    const digit = dpn?.text.replace(/^A/i, '').trim();
+    if (digit && PROTOCOL_BY_NUMBER[digit] && PROTOCOL_BY_NUMBER[digit] !== this._protocol) {
+      this._protocol = PROTOCOL_BY_NUMBER[digit];
+      this.emitter.emit('protocol', this._protocol);
+    }
+    return this._protocol;
   }
 
   async close(): Promise<void> {
@@ -166,13 +227,15 @@ export class Elm327 {
   /** Convenience: Mode 01 PID read; e.g. pid(0x0c) → RPM response. */
   async pid(mode: number, pid?: number): Promise<ElmResponse> {
     const h = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
-    const cmd = pid === undefined ? h(mode) : `${h(mode)}${h(pid)}`;
+    const suffix = this.oneReply && mode === 0x01 && pid !== undefined ? '1' : '';
+    const cmd = pid === undefined ? h(mode) : `${h(mode)}${h(pid)}${suffix}`;
     return this.send(cmd);
   }
 
   /** Set the request header (ATSH) so we address a specific ECU. */
   async setHeader(header: string): Promise<void> {
     await this.send(`ATSH${header.toUpperCase()}`);
+    this._header = header.toUpperCase();
   }
 
   async setProtocol(p: Protocol | 'auto'): Promise<void> {
@@ -242,7 +305,7 @@ export class Elm327 {
         return this.pump();
       }
     }
-    const frames = parseFrames(clean);
+    const frames = parseFrames(clean, isCanProtocol(this._protocol));
     for (const f of frames) this.emitter.emit('frame', f);
     this.pending = null;
     p.resolve({
@@ -260,7 +323,50 @@ export class Elm327 {
  * Handles 11-bit CAN addresses (3 nibbles) and 29-bit CAN addresses
  * (8 nibbles), plus ISO-TP single frames and multi-frame reassembly.
  */
-export function parseFrames(text: string): ElmFrame[] {
+/** True for ISO 15765-4 (CAN) and for "auto" before detection, which on 2008+ cars is CAN. */
+export function isCanProtocol(p: Protocol): boolean {
+  return !/9141|14230|J1850/.test(p);
+}
+
+/**
+ * K-line (ISO 9141-2 / KWP2000) and J1850 replies with headers on (ATH1):
+ * every line is one complete message: 3-byte header (priority/format,
+ * target, source), payload, then a checksum/CRC byte. KWP format bytes with
+ * a zero length field carry an extra length byte.
+ */
+function parseKLineFrames(lines: string[]): ElmFrame[] {
+  const out: ElmFrame[] = [];
+  for (const line of lines) {
+    if (line.length % 2 || !/^[0-9A-F]+$/.test(line)) continue;
+    const bytes = Array.from(hexToBytes(line));
+    if (bytes.length < 5) continue;
+    const fmt = bytes[0];
+    const kwpLen = (fmt & 0xc0) === 0x80 || (fmt & 0xc0) === 0xc0 ? fmt & 0x3f : -1;
+    const headerLen = kwpLen === 0 ? 4 : 3;
+    const payload = bytes.slice(headerLen, bytes.length - 1);
+    if (payload.length < 1) continue;
+    const service = payload[0];
+    const isNegative = service === 0x7f;
+    out.push({
+      ecu: bytes[2].toString(16).toUpperCase().padStart(2, '0'),
+      service,
+      pid: !isNegative && payload.length > 1 ? payload[1] : undefined,
+      data: isNegative ? payload.slice(1) : payload.slice(2),
+      raw: payload,
+    });
+  }
+  return out;
+}
+
+export function parseFrames(text: string, can = true): ElmFrame[] {
+  if (!can) {
+    return parseKLineFrames(
+      text
+        .split(/\n/)
+        .map((l) => l.replace(/\s+/g, '').trim())
+        .filter(Boolean),
+    );
+  }
   const lines = text
     .split(/\n/)
     .map((l) => l.replace(/\s+/g, '').trim())

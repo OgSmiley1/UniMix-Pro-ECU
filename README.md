@@ -1,96 +1,85 @@
-# AutiQ Garage
+# AutiQ Garage — OBD-II Diagnostics, Live Telemetry & Data Logging
 
-A precise Lexus-focused workshop companion that talks to real ELM327 OBD-II
-adapters over Bluetooth LE and USB from the browser — no simulated data in a
-hardware session, no pretend writes.
+A Lexus-focused workshop app for real ELM327 OBD-II adapters (Bluetooth
+Classic / BLE / USB). It **reads** the car: live data, trouble codes, freeze
+frames, readiness and module scans, and it **logs** drives to CSV.
 
-Design: **Oscilloscope Atelier.** Signal teal `#65D6C2` on deep ink
-`#14232A`, IBM Plex Sans + monospaced numerals, one primary connection rail,
-single-handed thumb reach.
+It does **not** tune, remap or reflash an engine computer. A generic ELM327
+cannot reprogram a stock Toyota/Lexus ECU, and this app does not pretend to.
 
 ## What it does
 
-- **Transports**: Web Bluetooth (Nordic UART / FFF0 / FFE0 ELM327 variants) and
-  Web Serial (FTDI / CH340 USB adapters). A labelled demo transport is used
-  only for development.
-- **Protocol**: ELM327 command queue with `>` prompt framing, ATH1 header
-  capture, ISO-TP single / first / consecutive frame reassembly, 11-bit and
-  29-bit CAN addressing, auto-protocol fallback (ISO 15765, ISO 14230, ISO
-  9141, SAE J1850).
-- **Live dashboard**: RPM, speed, coolant, intake, MAF, throttle, load,
-  STFT, LTFT, timing advance, fuel level, control-module voltage. Every
-  reading carries a freshness dot and its decoded unit, and traces a 60-sample
-  mini-signal so drift is visible at a glance. No value is shown without a
-  real decoded frame underneath it.
-- **Trouble codes**: Mode 03 stored, Mode 07 pending, Mode 0A permanent;
-  Mode 04 clear with a two-step confirmation that explains exactly what the
-  clear erases. SAE generic + documented Toyota DTCs translated to plain
-  text; unknown codes show their raw ID.
-- **Multi-ECU scan**: sweeps the standard 11-bit (7E0–7E7) and 29-bit
-  (18DAxxF1) addresses with Mode 01 PID 00 and pulls DTCs from every
-  responding module — ECM, TCM, ABS, SRS, BCM, HVAC, immobilizer, cluster.
-- **Vehicle identity**: Mode 09 VIN + CAL-ID / CVN reads, then a VIN-hint
-  match against the 2002–2010 Lexus IS catalogue (IS 200 / IS 300 / Altezza
-  RS200 SXE10 / IS 250 GSE20 / IS 350 GSE21 / IS F USE20, all markets inc.
-  GCC and JDM). Ambiguity is always resolved by the user, never guessed.
-- **Analysis**: a deterministic, local rule set that cross-references the
-  current live sample with any active DTCs and produces severity-coded
-  findings with evidence and next diagnostic steps. Nothing leaves the
-  device and no AI route is called by default.
-- **Terminal**: full ELM327 command log with a send box for ad-hoc AT and
-  OBD commands, so a technician can issue manufacturer PIDs (Mode 21 / 22)
-  directly when a vehicle profile isn't on the shortlist.
+- **Adapters**: Android Bluetooth Classic (SPP) through the native shell, with
+  **Auto-find** (tries each paired device, likely adapters first, and connects
+  to the first that answers like an ELM327); Web Bluetooth (BLE) and Web
+  Serial (USB) in Chrome. A **Self-test** proves the chain end to end: adapter
+  ID, voltage at the OBD port, engine reply and round-trip time, fast-link
+  status.
+- **No simulated data in a release build.** The demo adapter only exists in
+  `npm run dev` and in tests; it is compiled out of production. If the link
+  drops, the app says **Reconnecting** / **Disconnected** and dims every value
+  as stale — it never fills the gap with made-up numbers.
+- **Fast live data**:
+  - On connect the app reads the supported-PID bitmaps (01 00 / 20 / 40 …)
+    and polls **only PIDs the engine says it supports**.
+  - On CAN it talks to the engine computer only (7E0) and appends the ELM327
+    "expect 1 reply" suffix, so the adapter answers immediately instead of
+    waiting out its timeout for the gearbox's duplicate reply (this was the
+    ~2 s lag on the IS 300). Both steps are tested at connect and dropped if
+    the adapter doesn't support them.
+  - **Fast tier** every round: RPM, speed, throttle, load, timing, MAF.
+    **Slow tier** rotates: coolant, intake air, fuel trims (both banks),
+    voltage, fuel level and the rest. No fixed pause between rounds.
+- **Disconnect handling**: transport drop or 3 rounds with no answer →
+  automatic reconnect with exponential backoff (1, 2, 4, 8, 16, 30 s, up to
+  10 tries), plus a **Reconnect now** button.
+- **Toyota/Lexus Mode 21 enhanced PIDs** (advisory): each PID is asked once at
+  the engine (7E0); any PID that answers NO DATA or a negative reply is
+  dropped for the session, so one unsupported PID never stalls live data.
+- **Trouble codes**: Mode 03 / 07 / 0A from every computer (functional 7DF),
+  decoded correctly for CAN (count byte) and K-line (no count byte).
+  Negative replies such as `7F 0A 11` ("service not supported") are never
+  shown as codes. **Mode 02 freeze frame** shows the triggering DTC and the
+  stored engine conditions. **Mode 04 clear** needs an explicit confirmation.
+- **Drive logs**: Start/Stop recording of every polled value with timestamps;
+  saved sessions (IndexedDB) with start/end time and min/max/avg per channel;
+  **CSV export** to Downloads or the Android share sheet.
+- **Health vs normal ranges** for the selected engine (coolant, charging
+  voltage, fuel trim per bank and bank-to-bank balance, warm idle).
+- **Vehicle profiles**: Lexus IS XE10/XE20 including the **2006–2013 IS 300
+  (GSE22, 3GR-FE 3.0 V6, Middle East/China market)**. Many GCC cars do not
+  answer the VIN request, so the vehicle is chosen manually and remembered.
+- **Terminal**: read-only by default. Clear, write, actuation, reset,
+  security-access, programming and adapter-changing AT commands are blocked
+  until the user turns on "write commands" and confirms a warning.
 
-## What it does NOT do
+## 3GR-FE (IS 300 GSE22) profile
 
-- No ECU reflashing. A generic ELM327 adapter and ISO-TP CAN are not a safe
-  reflash interface, and no Lexus write command set is published here.
-- No fabricated live data. If no adapter is connected, the screen says so.
-- No cloud upload. The optional analysis endpoint in `server/` is a stub
-  reserved for a future authenticated route; the shipped client calls
-  nothing external.
+| Item | Value |
+| --- | --- |
+| Engine | 3GR-FE 2,995 cc V6, port injection, Dual VVT-i, timing chain |
+| Output | 228 hp @ 6,200 rpm · 300 Nm @ 4,400 rpm |
+| OBD | ISO 15765-4 CAN 11-bit 500 kbit/s; engine 7E0/7E8, gearbox 7E1/7E9 |
+| Tach redline used | 6,500 rpm — **not confirmed** from a Lexus document |
+| Coolant normal / hot | 80–100 °C / ≥ 108 °C |
+| Charging (running) | 13.2–14.8 V |
+| Fuel trim (short + long, per bank) | watch ≥ ±10 %, fault ≥ ±25 % |
 
-## Protocol targets
-
-| Lexus IS variant                | Years     | Markets                   | Engine     | OBD-II                     |
-| ------------------------------- | --------- | ------------------------- | ---------- | -------------------------- |
-| IS 200 (XE10)                   | 1999–2005 | EU / GCC / JDM            | 1G-FE 2.0  | ISO 9141-2 (K-line)        |
-| IS 300 (XE10)                   | 2001–2005 | US / EU / GCC / JDM       | 2JZ-GE 3.0 | ISO 9141 / CAN (`04`+)    |
-| Altezza RS200 (SXE10)           | 1998–2005 | JDM / GCC import          | 3S-GE 2.0  | ISO 9141-2 (K-line)        |
-| IS 250 (GSE20)                  | 2005–2013 | US / EU / GCC / JDM       | 4GR-FSE    | ISO 15765-4 CAN 11-bit 500 |
-| IS 350 (GSE21)                  | 2005–2013 | US / GCC / JDM            | 2GR-FSE    | ISO 15765-4 CAN 11-bit 500 |
-| IS F (USE20)                    | 2008–2014 | US / GCC / JDM            | 2UR-GSE    | ISO 15765-4 CAN 11-bit 500 |
-
-## Running it
+## Run, test, build
 
 ```sh
-npm install
-npm run dev        # Vite on :5000
-npm run build      # typed build into dist/
-npm test           # 23 vitest specs for protocol / DTC / Lexus matching
+npm ci
+npm test           # vitest: protocol, DTC, 3GR-FE profile, Mode 21, Mode 02, reconnect, CSV, guards
+npx tsc --noEmit
+npm run build      # dist/
+cd autiq-android && gradle wrapper --gradle-version 8.10.2 && ./gradlew assembleDebug
 ```
 
-For the Android build, point Bubblewrap at `dist/` and package the PWA as a
-TWA (Trusted Web Activity). Web Bluetooth and Web Serial both work inside a
-TWA on Chrome ≥ 90.
-
-## Repository layout
-
-```
-lib/
-  transport/   Web Bluetooth, Web Serial and a clearly-labelled demo
-  obd/         ELM327 session, J1979 PID decoders, DTC parser, multi-ECU scan, Toyota Mode 21 PIDs
-  vehicles/    Lexus IS 2002–2010 variant catalogue with VIN-hint matching
-  storage/     local vehicle profiles and inspection history
-components/garage/
-  Brand, ConnectBar, Dashboard, TachArc, InstrumentCard, DtcPanel,
-  EcuScanPanel, VehiclePanel, AnalysisPanel, TerminalPanel
-tests/         deterministic unit coverage
-```
+The Android shell (`autiq-android/`) loads `dist/` from app assets and adds
+the native Bluetooth SPP bridge plus file save/share for CSV export.
 
 ## Safety
 
-Every destructive operation (today only Mode 04 clear) asks for an explicit
-confirmation and tells the user what it erases. The app warns about ignition
-state and battery voltage at the top rail at all times. Workshop use only;
-never operate the app and drive the vehicle at the same time.
+Read-only by default. Mode 04 is the only write the UI offers, behind a
+confirmation. Never operate the app while driving — start a recording
+before you set off and look at it after you stop.

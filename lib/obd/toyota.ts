@@ -1,8 +1,9 @@
 /**
  * Documented Toyota/Lexus Mode 21 enhanced PIDs seen on 2JZ-GE Altezza
- * SXE10 and 2GR-FSE GSE20/21. These are read-only and only used when the
- * profile is confirmed. Where a PID isn't verified for the exact model
- * year, the UI shows it as "advisory" and never claims factory accuracy.
+ * SXE10 and 2GR-FSE GSE20/21. These are read-only and only polled on a
+ * Toyota/Lexus profile (see EnhancedPoller, which drops any PID the ECU
+ * does not answer). None are confirmed for the 3GR-FE: the UI shows them as
+ * "advisory" and never claims factory accuracy.
  */
 export interface EnhancedPid {
   pid: number;
@@ -108,3 +109,8 @@ export const TOYOTA_21_PIDS: EnhancedPid[] = [
     status: 'advisory',
   },
 ];
+
+/** Enhanced PIDs apply to Toyota/Lexus engine computers only. */
+export function isToyotaFamily(make?: string | null, engineCode?: string | null): boolean {
+  return /toyota|lexus/i.test(make ?? '') || /^(1G|2JZ|3S|2GR|3GR|4GR|2UR|1UZ|3UZ)/i.test(engineCode ?? '');
+}

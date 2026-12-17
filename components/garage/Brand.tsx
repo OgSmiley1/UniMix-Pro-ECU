@@ -53,7 +53,7 @@ export const BrandWordmark: React.FC<{ color?: string; teal?: string }> = ({
         className="font-mono tracking-[0.3em] uppercase mt-0.5"
         style={{ color: '#6B8A95', fontSize: '8px' }}
       >
-        Oscilloscope Atelier · v0.1
+        OBD-II Diagnostics · Telemetry · Logging · v0.2
       </div>
     </div>
   </div>

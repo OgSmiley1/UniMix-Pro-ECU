@@ -16,7 +16,7 @@ import { Transport, TransportError, TransportInfo, TransportState } from './type
 
 type Payload = { address?: string; hex?: string; message?: string; wrote?: number };
 
-interface NativeBridge {
+export interface NativeBridge {
   isAvailable(): boolean;
   isEnabled(): boolean;
   requestPermissions(): void;
@@ -24,6 +24,10 @@ interface NativeBridge {
   connect(address: string): string;
   disconnect(): void;
   writeHex(hex: string): string;
+  /** Save a text file to Downloads (Android 10+) or the app's files folder. Returns JSON. */
+  saveFile?(name: string, mime: string, text: string): string;
+  /** Open the Android share sheet for a text file. Returns JSON. */
+  shareFile?(name: string, mime: string, text: string): string;
 }
 
 interface AndroidBluetoothFacade {

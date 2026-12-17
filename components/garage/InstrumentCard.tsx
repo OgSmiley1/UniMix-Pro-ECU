@@ -11,6 +11,8 @@ interface Props {
   tone?: 'teal' | 'amber' | 'red' | 'ink';
   ecu?: string;
   showTrace?: boolean;
+  /** Value is old (link down or not updated recently): shown dimmed. */
+  stale?: boolean;
 }
 
 const toneMap = {
@@ -35,6 +37,7 @@ export const InstrumentCard: React.FC<Props> = ({
   tone = 'teal',
   ecu,
   showTrace = true,
+  stale = false,
 }) => {
   const t = toneMap[tone];
   const fresh = freshnessMs !== undefined && freshnessMs < 800;
@@ -71,8 +74,12 @@ export const InstrumentCard: React.FC<Props> = ({
       style={{
         background: 'linear-gradient(180deg, #152126 0%, #0D171B 100%)',
         border: '1px solid rgba(101,214,194,0.08)',
-        boxShadow: fresh ? `0 0 0 1px ${t.glow}` : 'none',
+        boxShadow: fresh && !stale ? `0 0 0 1px ${t.glow}` : 'none',
+        opacity: stale ? 0.38 : 1,
+        filter: stale ? 'grayscale(0.8)' : 'none',
+        transition: 'opacity 200ms',
       }}
+      aria-label={stale ? `${label}: last known value, not live` : undefined}
     >
       <div className="flex items-start justify-between">
         <div>

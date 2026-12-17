@@ -1,5 +1,5 @@
-import { Elm327 } from './elm327';
-import { Dtc, decodeDtcList } from './dtc';
+import { Elm327, isCanProtocol } from './elm327';
+import { Dtc, dtcsFromResponse } from './dtc';
 
 export interface EcuDescriptor {
   address: string;
@@ -55,6 +55,8 @@ export async function scanEcus(
 ): Promise<EcuProbeResult[]> {
   const out: EcuProbeResult[] = [];
   let done = 0;
+  const can = isCanProtocol(elm.protocol);
+  const restoreHeader = elm.currentHeader;
   for (const c of candidates) {
     onProgress?.({ done, total: candidates.length, current: c });
     try {
@@ -71,16 +73,16 @@ export async function scanEcus(
         const rA = await elm.send('0A', { timeoutMs: 2500 }).catch(() => null);
         if (r3?.frames) {
           for (const f of r3.frames.filter((x) => x.service === 0x43))
-            stored = stored.concat(decodeDtcList(f.data, 'stored', c.respHeader));
+            stored = stored.concat(dtcsFromResponse(f.raw, 'stored', f.ecu ?? c.respHeader, can));
         }
         if (r7?.frames) {
           for (const f of r7.frames.filter((x) => x.service === 0x47))
-            pending = pending.concat(decodeDtcList(f.data, 'pending', c.respHeader));
+            pending = pending.concat(dtcsFromResponse(f.raw, 'pending', f.ecu ?? c.respHeader, can));
         }
         if (rA?.frames) {
           for (const f of rA.frames.filter((x) => x.service === 0x4a))
             permanent = permanent.concat(
-              decodeDtcList(f.data, 'permanent', c.respHeader),
+              dtcsFromResponse(f.raw, 'permanent', f.ecu ?? c.respHeader, can),
             );
         }
       }
@@ -105,9 +107,9 @@ export async function scanEcus(
       onProgress?.({ done, total: candidates.length, current: c });
     }
   }
-  // Restore default ECM header when done.
+  // Put back the header live polling was using.
   try {
-    await elm.send('ATSH7E0');
+    await elm.setHeader(restoreHeader);
   } catch {}
   return out;
 }

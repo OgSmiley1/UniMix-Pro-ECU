@@ -1,8 +1,9 @@
 /**
- * Lexus IS 300 (2002–2010) variant catalogue, covering North America,
- * GCC/Middle East and Japanese import markets. VIN prefix matching is a
- * hint; the app always asks the user to confirm before marking a vehicle
- * as identified.
+ * Lexus IS variant catalogue (XE10 1999–2005 and XE20 2005–2013), covering
+ * North America, GCC/Middle East and Japanese import markets. VIN prefix
+ * matching is a hint; the app always asks the user to confirm before
+ * marking a vehicle as identified. Many GCC cars do not answer the Mode 09
+ * VIN request at all, so manual selection is the normal path.
  */
 
 export type LexusIsGeneration = 'XE10' | 'XE20';
@@ -22,11 +23,52 @@ export interface LexusIsVariant {
   vinHints: string[];
   caliperInfo?: string;
   notes?: string;
+  /** Tachometer redline used for gauges and warnings. */
+  redlineRpm: number;
+  /** True when redlineRpm is confirmed from a factory source. */
+  redlineVerified?: boolean;
+  powerHp?: number;
+  torqueNm?: number;
+  /** Normal-range limits used to flag readings on this engine. */
+  thresholds?: VariantThresholds;
+}
+
+export interface VariantThresholds {
+  /** Fully warm coolant temperature band, °C. */
+  coolantNormalC: [number, number];
+  /** Coolant above this is overheating, °C. */
+  coolantHotC: number;
+  /** Charging voltage band with the engine running, V. */
+  chargingV: [number, number];
+  /** Rested battery voltage below this is low, V. */
+  batteryLowV: number;
+  /** |short + long| fuel trim above this deserves attention, %. */
+  fuelTrimWarnPct: number;
+  /** |short + long| fuel trim at which ECUs typically set a lean/rich code, %. */
+  fuelTrimFaultPct: number;
+  /** Warm idle speed band, rpm. */
+  idleRpm: [number, number];
+}
+
+/** Generic thresholds for a healthy, warm, port-injected petrol engine. */
+export const DEFAULT_THRESHOLDS: VariantThresholds = {
+  coolantNormalC: [80, 100],
+  coolantHotC: 108,
+  chargingV: [13.2, 14.8],
+  batteryLowV: 12.2,
+  fuelTrimWarnPct: 10,
+  fuelTrimFaultPct: 25,
+  idleRpm: [600, 850],
+};
+
+export function thresholdsFor(v: LexusIsVariant | null): VariantThresholds {
+  return v?.thresholds ?? DEFAULT_THRESHOLDS;
 }
 
 export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
   {
     id: 'is300-xe10-2jz-ge',
+    redlineRpm: 6800,
     generation: 'XE10',
     years: [2001, 2005],
     market: ['US', 'EU', 'GCC', 'JDM', 'Other'],
@@ -41,6 +83,7 @@ export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
   },
   {
     id: 'is200-xe10-1g-fe',
+    redlineRpm: 6600,
     generation: 'XE10',
     years: [1999, 2005],
     market: ['EU', 'GCC', 'JDM', 'Other'],
@@ -55,6 +98,7 @@ export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
   },
   {
     id: 'altezza-rs200-sxe10-3sge',
+    redlineRpm: 7700,
     generation: 'XE10',
     years: [1998, 2005],
     market: ['JDM', 'Other'],
@@ -69,6 +113,7 @@ export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
   },
   {
     id: 'is250-gse20-4gr-fse',
+    redlineRpm: 6400,
     generation: 'XE20',
     years: [2005, 2013],
     market: ['US', 'EU', 'GCC', 'JDM', 'Other'],
@@ -81,7 +126,32 @@ export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
     notes: 'IS 250 XE20 is the common GCC spec; direct-injection D-4.',
   },
   {
+    id: 'is300-gse22-3gr-fe',
+    redlineRpm: 6500,
+    redlineVerified: false,
+    powerHp: 228,
+    torqueNm: 300,
+    generation: 'XE20',
+    years: [2006, 2013],
+    market: ['GCC', 'Other'],
+    engine: '3.0L V6 3GR-FE (IS 300, GSE22)',
+    engineCode: '3GR-FE',
+    displacementL: 3.0,
+    transmission: '6-speed automatic, rear-wheel drive',
+    ecu: 'Denso (ISO 15765-4 CAN 11/500)',
+    // No reliable VIN fragment known: many GCC IS 300s do not answer Mode 09
+    // VIN at all, so this variant is chosen manually.
+    vinHints: [],
+    thresholds: {
+      ...DEFAULT_THRESHOLDS,
+      idleRpm: [600, 800],
+    },
+    notes:
+      'Middle East / China market IS 300: 2,995 cc port-injected V6 (no direct injection), Dual VVT-i, timing chain, 228 hp @ 6,200 rpm and 300 Nm @ 4,400 rpm. Two banks: compare bank 1 and bank 2 fuel trims. Redline 6,500 rpm is not confirmed from a Lexus document; check the red zone on your tachometer.',
+  },
+  {
     id: 'is350-gse21-2gr-fse',
+    redlineRpm: 6700,
     generation: 'XE20',
     years: [2005, 2013],
     market: ['US', 'GCC', 'JDM', 'Other'],
@@ -95,6 +165,7 @@ export const LEXUS_IS_VARIANTS: LexusIsVariant[] = [
   },
   {
     id: 'isf-use20-2ur-gse',
+    redlineRpm: 6800,
     generation: 'XE20',
     years: [2008, 2014],
     market: ['US', 'GCC', 'JDM', 'Other'],

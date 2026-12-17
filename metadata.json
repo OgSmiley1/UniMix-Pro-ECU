@@ -1,6 +1,6 @@
 {
-  "name": "UniMix Pro ECU Tuner",
-  "description": "High-performance ECU tuning suite with real-time CAN-Bus telemetry and AI optimization.",
+  "name": "AutiQ Garage",
+  "description": "OBD-II Diagnostics, Live Telemetry & Data Logging for ELM327 adapters (Lexus-focused). Reads the car; does not tune or reflash the ECU.",
   "requestFramePermissions": [
     "geolocation",
     "microphone",

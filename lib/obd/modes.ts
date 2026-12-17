@@ -1,5 +1,5 @@
-import { Elm327 } from './elm327';
-import { decodeDtcList, Dtc } from './dtc';
+import { isCanProtocol, Elm327 } from './elm327';
+import { decodeDtc, dtcsFromResponse, Dtc } from './dtc';
 import { PID_BY_CODE, decodeSupportedBitmap } from './pids';
 
 export interface ReadingSample {
@@ -138,16 +138,24 @@ export async function readCalibrationIds(
 }
 
 export async function readDtcs(elm: Elm327): Promise<{ stored: Dtc[]; pending: Dtc[]; permanent: Dtc[] }> {
-  const stored = await elm.send('03', { timeoutMs: 4000 }).catch(() => null);
-  const pending = await elm.send('07', { timeoutMs: 4000 }).catch(() => null);
-  const permanent = await elm.send('0A', { timeoutMs: 4000 }).catch(() => null);
+  // Ask every computer (functional 7DF) so gearbox codes show too, then go
+  // back to the engine-only header used for fast live polling.
+  const restore = elm.currentHeader;
+  if (restore !== '7DF') await elm.setHeader('7DF').catch(() => undefined);
+  let stored, pending, permanent;
+  try {
+    stored = await elm.send('03', { timeoutMs: 4000 }).catch(() => null);
+    pending = await elm.send('07', { timeoutMs: 4000 }).catch(() => null);
+    permanent = await elm.send('0A', { timeoutMs: 4000 }).catch(() => null);
+  } finally {
+    if (restore !== '7DF') await elm.setHeader(restore).catch(() => undefined);
+  }
 
   const parse = (resp: typeof stored, kind: Dtc['kind']) => {
     if (!resp || resp.error) return [];
-    const frames = resp.frames.filter((f) =>
-      [0x43, 0x47, 0x4a].includes(f.service),
-    );
-    return frames.flatMap((f) => decodeDtcList(f.data, kind, f.ecu));
+    // A negative reply (7F 0A 11 = "not supported") is not a trouble code.
+    const frames = resp.frames.filter((f) => [0x43, 0x47, 0x4a].includes(f.service));
+    return frames.flatMap((f) => dtcsFromResponse(f.raw, kind, f.ecu, isCanProtocol(elm.protocol)));
   };
 
   return {
@@ -194,4 +202,42 @@ export async function readReadiness(elm: Elm327): Promise<Readiness | null> {
     { name: 'EGR system', supported: (c & 0x80) !== 0, ready: (d & 0x80) === 0 },
   ];
   return { milOn, dtcCount, monitors };
+}
+
+/** Mode 02 freeze frame: the values the ECU stored when a fault was set. */
+export interface FreezeFrame {
+  /** The trouble code that triggered the snapshot. */
+  dtc: string;
+  ecu?: string;
+  values: ReadingSample[];
+}
+
+/** PIDs worth reading from a freeze frame (load, temps, trims, rpm, speed...). */
+export const FREEZE_FRAME_PIDS = [0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11];
+
+/**
+ * Read freeze frame 0 (Mode 02). Returns null when the ECU holds no freeze
+ * frame (it answers NO DATA or "7F 02 12"), which is normal with no stored
+ * fault. Each value request is `02 <pid> 00`; the reply is `42 <pid> 00 <data>`.
+ */
+export async function readFreezeFrame(elm: Elm327, pids: number[] = FREEZE_FRAME_PIDS): Promise<FreezeFrame | null> {
+  const h = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+  const head = await elm.send('020200', { timeoutMs: 3000 }).catch(() => null);
+  if (!head || head.error) return null;
+  const f = head.frames.find((x) => x.service === 0x42 && x.pid === 0x02);
+  if (!f || f.data.length < 3) return null;
+  // data = [frame number, DTC hi, DTC lo]
+  const dtc = decodeDtc(f.data[1], f.data[2]);
+  if (!dtc) return null;
+  const values: ReadingSample[] = [];
+  for (const pid of pids) {
+    const def = PID_BY_CODE.get(pid);
+    if (!def) continue;
+    const r = await elm.send(`02${h(pid)}00`, { timeoutMs: 1500 }).catch(() => null);
+    const fr = r && !r.error ? r.frames.find((x) => x.service === 0x42 && x.pid === pid) : undefined;
+    if (!fr || fr.data.length < 1 + def.bytes) continue;
+    const v = def.decode(fr.data.slice(1, 1 + def.bytes));
+    values.push({ pid, name: def.name, short: def.short, unit: def.unit, value: v, rawHex: r?.text ?? '', ecu: fr.ecu, ts: Date.now(), ok: v !== null });
+  }
+  return { dtc, ecu: f.ecu, values };
 }

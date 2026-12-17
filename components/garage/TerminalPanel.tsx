@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { classifyCommand, describeClass } from '../../lib/obd/guard';
 
 export interface TerminalLine {
   dir: 'tx' | 'rx';
@@ -14,6 +15,8 @@ interface Props {
 
 export const TerminalPanel: React.FC<Props> = ({ lines, onSend, canSend }) => {
   const [cmd, setCmd] = useState('');
+  const [unlocked, setUnlocked] = useState(false);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     ref.current?.scrollTo({ top: ref.current.scrollHeight });
@@ -27,6 +30,23 @@ export const TerminalPanel: React.FC<Props> = ({ lines, onSend, canSend }) => {
         >
           ELM327 terminal
         </h2>
+        <label className="flex items-center gap-2 text-[9px] font-mono tracking-widest uppercase" style={{ color: unlocked ? '#F26A6A' : '#6B8A95' }}>
+          <input
+            type="checkbox"
+            checked={unlocked}
+            onChange={(e) => {
+              if (e.target.checked) {
+                const ok = window.confirm(
+                  'Allow commands that clear codes, write, actuate or reset?\n\nThese can erase fault history and learned values, change adapter settings mid-session, or affect a running engine. Only continue if you know exactly what the command does. Never use this while driving.',
+                );
+                if (!ok) return;
+              }
+              setUnlocked(e.target.checked);
+              setBlocked(null);
+            }}
+          />
+          {unlocked ? 'Write commands allowed' : 'Read-only'}
+        </label>
         <p className="text-[9px] font-mono tracking-widest uppercase" style={{ color: '#5B7680' }}>
           {lines.length} lines
         </p>
@@ -58,12 +78,23 @@ export const TerminalPanel: React.FC<Props> = ({ lines, onSend, canSend }) => {
           </div>
         ))}
       </div>
+      {blocked && (
+        <div className="mt-2 text-[11px] rounded-xl px-3 py-2" style={{ background: '#2A1A1F', color: '#F26A6A' }} role="alert">
+          {blocked}
+        </div>
+      )}
       {onSend && (
         <form
           className="mt-2 flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             if (!cmd.trim()) return;
+            const cls = classifyCommand(cmd);
+            if (cls !== 'read' && !unlocked) {
+              setBlocked(`Blocked: ${describeClass(cls)}. Turn on "write commands" above to send it.`);
+              return;
+            }
+            setBlocked(null);
             onSend(cmd.trim());
             setCmd('');
           }}
