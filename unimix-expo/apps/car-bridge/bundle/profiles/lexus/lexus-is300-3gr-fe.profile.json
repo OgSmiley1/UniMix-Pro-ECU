@@ -1,0 +1,46 @@
+{
+  "id": "lexus-is300-3gr-fe",
+  "make": "Lexus",
+  "model": "IS 300 (XE20, 2006-2013, Middle East / Asia)",
+  "engine": "3GR-FE",
+  "displacementL": 3.0,
+  "cylinders": 6,
+  "aspiration": "na",
+  "compressionRatio": 10.5,
+  "redlineRpm": 6500,
+  "stockPowerHp": 228,
+  "vehicles": [
+    "Lexus IS 300 (XE20)",
+    "Lexus GS 300 (S190, 3GR-FE markets)",
+    "Toyota Crown / Reiz (3GR-FE markets)"
+  ],
+  "vinWmiPrefixes": ["JTH"],
+  "afr": {
+    "idle": { "min": 14.5, "max": 15 },
+    "cruise": { "min": 14.2, "max": 14.9 },
+    "wotNa": { "min": 12.5, "max": 13.2 }
+  },
+  "timingDeg": {
+    "idle": 10,
+    "cruise": 30,
+    "wot": 28,
+    "maxTotal": 36
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 95
+  },
+  "safetyRules": [
+    "Naturally aspirated: boost targets are rejected.",
+    "Port-injected V6 with two banks: always compare bank 1 and bank 2 fuel trims.",
+    "Stock engine computer cannot be rewritten over OBD-II; tune changes need a piggyback, standalone or a reflash tool that supports this ECU.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "2995 cc, bore 87.5 mm x stroke 83 mm, port fuel injection, Dual VVT-i, timing chain; 228 hp at 6200 rpm and 300 Nm at 4400 rpm (published specs).",
+    "Compression ratio is published as 10.5:1 or 10.8:1 depending on the source; 10.5 used here.",
+    "Redline 6500 rpm is a conservative value, not confirmed from a Lexus document: check the tachometer red zone on the car and correct it.",
+    "AFR and timing bands are generic naturally-aspirated safety limits used by the validator, not Toyota factory calibration values.",
+    "Known weak points reported for this engine family: ignition coils; VVT oil-control valves are sensitive to oil condition."
+  ]
+}

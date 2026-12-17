@@ -1,0 +1,7 @@
+{
+  "name": "unimix-native",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "description": "UniMix Android helpers: network addresses and a keep-alive service for the WiFi bridge and drive logs."
+}

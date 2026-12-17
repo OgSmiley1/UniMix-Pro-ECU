@@ -1,0 +1,57 @@
+{
+  "id": "dodge-hemi-57",
+  "make": "Dodge",
+  "model": "Challenger R/T / Charger R/T / Ram 1500",
+  "engine": "5.7L Hemi",
+  "displacementL": 5.7,
+  "cylinders": 8,
+  "aspiration": "na",
+  "compressionRatio": 10.5,
+  "redlineRpm": 5800,
+  "stockPowerHp": 370,
+  "vehicles": [
+    "Dodge Challenger R/T",
+    "Dodge Charger R/T",
+    "Ram 1500 5.7 Hemi"
+  ],
+  "vinWmiPrefixes": [
+    "2C3",
+    "2B3",
+    "1C3",
+    "1C4",
+    "1C6",
+    "3C6"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "timingDeg": {
+    "idle": 12,
+    "cruise": 20,
+    "wot": 28,
+    "maxTotal": 36
+  },
+  "fuel": {
+    "minOctane": 87,
+    "recommendedOctane": 89
+  },
+  "safetyRules": [
+    "Naturally aspirated: boost targets are rejected.",
+    "Keep WOT AFR inside the profile range and timing within the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "MDS cylinder deactivation: keep fuel trims and AFR targets consistent in both 8- and 4-cylinder modes."
+  ]
+}

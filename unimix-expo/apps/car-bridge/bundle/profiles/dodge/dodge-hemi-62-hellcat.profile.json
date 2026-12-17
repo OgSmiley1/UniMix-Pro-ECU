@@ -1,0 +1,70 @@
+{
+  "id": "dodge-hemi-62-hellcat",
+  "make": "Dodge",
+  "model": "Challenger / Charger SRT Hellcat",
+  "engine": "6.2L Supercharged Hemi",
+  "displacementL": 6.2,
+  "cylinders": 8,
+  "aspiration": "supercharged",
+  "compressionRatio": 9.5,
+  "redlineRpm": 6200,
+  "stockPowerHp": 707,
+  "vehicles": [
+    "Dodge Challenger SRT Hellcat",
+    "Dodge Charger SRT Hellcat"
+  ],
+  "vinWmiPrefixes": [
+    "2C3",
+    "2B3",
+    "1C3"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 9,
+      "max": 12
+    },
+    "aftermarket": {
+      "min": 12,
+      "max": 18
+    },
+    "absoluteMax": 20
+  },
+  "timingDeg": {
+    "idle": 12,
+    "cruise": 20,
+    "wot": 22,
+    "retardPerPsi": 0.5,
+    "maxTotal": 30
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 93
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Supercharged: boost depends on pulley and is not electronically controlled like a wastegate; treat boost target as the expected peak for the installed pulley."
+  ]
+}

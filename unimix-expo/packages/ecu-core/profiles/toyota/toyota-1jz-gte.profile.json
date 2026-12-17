@@ -1,0 +1,72 @@
+{
+  "id": "toyota-1jz-gte",
+  "make": "Toyota",
+  "model": "Chaser / Mark II / Soarer / Cresta",
+  "engine": "1JZ-GTE",
+  "displacementL": 2.5,
+  "cylinders": 6,
+  "aspiration": "turbo",
+  "compressionRatio": 8.5,
+  "redlineRpm": 7000,
+  "stockPowerHp": 280,
+  "vehicles": [
+    "Toyota Chaser Tourer V (JZX100)",
+    "Toyota Mark II Tourer V (JZX100)",
+    "Toyota Soarer (JZZ30)"
+  ],
+  "vinWmiPrefixes": [
+    "JT2",
+    "JT3",
+    "JT8",
+    "JTH"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 6,
+      "max": 10
+    },
+    "aftermarket": {
+      "min": 10,
+      "max": 16
+    },
+    "absoluteMax": 22
+  },
+  "timingDeg": {
+    "idle": 10,
+    "cruise": 15,
+    "wot": 20,
+    "retardPerPsi": 0.5,
+    "maxTotal": 28
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 93
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Twin turbo (early) or single turbo with VVT-i (later). Confirm variant before writing."
+  ]
+}

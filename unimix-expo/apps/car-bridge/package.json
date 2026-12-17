@@ -1,0 +1,33 @@
+{
+  "name": "@unimix/car-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server that lets Claude read a car live through an ELM327 adapter (read-only by default).",
+  "main": "dist/index.js",
+  "bin": {
+    "unimix-car-bridge": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "check": "node scripts/bridge-check.js",
+    "clean": "rm -rf dist",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node18 --format=cjs --external:serialport --outfile=bundle/car-bridge.cjs && rm -rf bundle/profiles && cp -r ../../packages/ecu-core/profiles bundle/profiles"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@unimix/ecu-core": "workspace:*",
+    "@unimix/shared-types": "workspace:*",
+    "zod": "^4.1.0"
+  },
+  "optionalDependencies": {
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3",
+    "esbuild": "^0.28.2"
+  }
+}

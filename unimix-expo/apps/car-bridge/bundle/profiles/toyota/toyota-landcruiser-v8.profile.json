@@ -1,0 +1,55 @@
+{
+  "id": "toyota-landcruiser-v8",
+  "make": "Toyota",
+  "model": "Land Cruiser 100 / Lexus LX470",
+  "engine": "2UZ-FE",
+  "displacementL": 4.7,
+  "cylinders": 8,
+  "aspiration": "na",
+  "compressionRatio": 9.6,
+  "redlineRpm": 5400,
+  "stockPowerHp": 235,
+  "vehicles": [
+    "Toyota Land Cruiser (UZJ100)",
+    "Lexus LX470 (UZJ100)",
+    "Toyota Tundra 4.7"
+  ],
+  "vinWmiPrefixes": [
+    "JT3",
+    "JTJ",
+    "5TD",
+    "5TF"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "timingDeg": {
+    "idle": 10,
+    "cruise": 18,
+    "wot": 26,
+    "maxTotal": 34
+  },
+  "fuel": {
+    "minOctane": 87,
+    "recommendedOctane": 91
+  },
+  "safetyRules": [
+    "Naturally aspirated: boost targets are rejected.",
+    "Keep WOT AFR inside the profile range and timing within the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Petrol V8 only. Diesel Land Cruisers (1VD-FTV) are out of scope for this profile."
+  ]
+}

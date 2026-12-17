@@ -83,3 +83,11 @@ the native Bluetooth SPP bridge plus file save/share for CSV export.
 Read-only by default. Mode 04 is the only write the UI offers, behind a
 confirmation. Never operate the app while driving — start a recording
 before you set off and look at it after you stop.
+
+## Other code in this repo
+
+`unimix-expo/` is the earlier UniMix prototype (React Native / Expo app,
+backend API and `apps/car-bridge`, an MCP server that lets Claude read the
+car through the adapter). It is kept for reference and is **not** the
+production app; AutiQ Garage above is. It has its own pnpm workspace and is
+not part of this project's build or tests.

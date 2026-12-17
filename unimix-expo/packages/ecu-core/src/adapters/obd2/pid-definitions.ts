@@ -1,0 +1,346 @@
+import { TelemetrySample } from '@unimix/shared-types';
+
+export type PidKey = Exclude<keyof TelemetrySample, 'timestamp' | 'boostPsi'> | 'baroKpa';
+
+export interface PidDefinition {
+  /** Mode 01 PID number. */
+  pid: number;
+  key: PidKey;
+  name: string;
+  unit: string;
+  /** Number of data bytes in the response. */
+  bytes: number;
+  decode: (b: number[]) => number;
+  /** Inverse of decode, used by the simulator. */
+  encode: (value: number) => number[];
+  /** Read only by scans, never by the live loop (distances, run time). */
+  scanOnly?: boolean;
+  /** Read on every live cycle. Others are refreshed in rotation, a couple per cycle. */
+  fast?: boolean;
+}
+
+const u16 = (v: number): number[] => [(v >> 8) & 0xff, v & 0xff];
+
+export const OBD2_PIDS: PidDefinition[] = [
+  {
+    pid: 0x05,
+    key: 'coolantC',
+    name: 'Engine coolant temperature',
+    unit: '°C',
+    bytes: 1,
+    decode: (b) => b[0] - 40,
+    encode: (v) => [Math.round(v + 40)],
+  },
+  {
+    pid: 0x04,
+    key: 'engineLoadPct',
+    fast: true,
+    name: 'Calculated engine load',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    pid: 0x06,
+    key: 'shortFuelTrimPct',
+    name: 'Short term fuel trim (bank 1)',
+    unit: '%',
+    bytes: 1,
+        decode: (b) => ((b[0] - 128) * 100) / 128,
+    encode: (v) => [Math.round((v * 128) / 100 + 128)],
+  },
+  {
+    pid: 0x07,
+    key: 'longFuelTrimPct',
+    name: 'Long term fuel trim (bank 1)',
+    unit: '%',
+    bytes: 1,
+        decode: (b) => ((b[0] - 128) * 100) / 128,
+    encode: (v) => [Math.round((v * 128) / 100 + 128)],
+  },
+  {
+    pid: 0x08,
+    key: 'shortFuelTrimB2Pct',
+    name: 'Short term fuel trim (bank 2)',
+    unit: '%',
+    bytes: 1,
+        decode: (b) => ((b[0] - 128) * 100) / 128,
+    encode: (v) => [Math.round((v * 128) / 100 + 128)],
+  },
+  {
+    pid: 0x09,
+    key: 'longFuelTrimB2Pct',
+    name: 'Long term fuel trim (bank 2)',
+    unit: '%',
+    bytes: 1,
+        decode: (b) => ((b[0] - 128) * 100) / 128,
+    encode: (v) => [Math.round((v * 128) / 100 + 128)],
+  },
+  {
+    pid: 0x1f,
+    key: 'runTimeSec',
+    name: 'Run time since engine start',
+    unit: 's',
+    bytes: 2,
+    scanOnly: true,
+    decode: (b) => b[0] * 256 + b[1],
+    encode: (v) => u16(Math.round(v)),
+  },
+  {
+    pid: 0x21,
+    key: 'milDistanceKm',
+    name: 'Distance traveled with MIL on',
+    unit: 'km',
+    bytes: 2,
+    scanOnly: true,
+    decode: (b) => b[0] * 256 + b[1],
+    encode: (v) => u16(Math.round(v)),
+  },
+  {
+    pid: 0x31,
+    key: 'distanceSinceClearKm',
+    name: 'Distance since codes cleared',
+    unit: 'km',
+    bytes: 2,
+    scanOnly: true,
+    decode: (b) => b[0] * 256 + b[1],
+    encode: (v) => u16(Math.round(v)),
+  },
+  {
+    pid: 0x0b,
+    key: 'mapKpa',
+    fast: true,
+    name: 'Intake manifold absolute pressure',
+    unit: 'kPa',
+    bytes: 1,
+    decode: (b) => b[0],
+    encode: (v) => [Math.min(255, Math.round(v))],
+  },
+  {
+    pid: 0x0c,
+    key: 'rpm',
+    fast: true,
+    name: 'Engine RPM',
+    unit: 'rpm',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 4,
+    encode: (v) => u16(Math.round(v * 4)),
+  },
+  {
+    pid: 0x0d,
+    key: 'speedKph',
+    fast: true,
+    name: 'Vehicle speed',
+    unit: 'km/h',
+    bytes: 1,
+    decode: (b) => b[0],
+    encode: (v) => [Math.round(v)],
+  },
+  {
+    pid: 0x0e,
+    key: 'timingAdvanceDeg',
+    fast: true,
+    name: 'Timing advance',
+    unit: '° BTDC',
+    bytes: 1,
+    decode: (b) => b[0] / 2 - 64,
+    encode: (v) => [Math.round((v + 64) * 2)],
+  },
+  {
+    pid: 0x0f,
+    key: 'intakeAirC',
+    name: 'Intake air temperature',
+    unit: '°C',
+    bytes: 1,
+    decode: (b) => b[0] - 40,
+    encode: (v) => [Math.round(v + 40)],
+  },
+  {
+    pid: 0x10,
+    key: 'mafGs',
+    fast: true,
+    name: 'Mass air flow',
+    unit: 'g/s',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 100,
+    encode: (v) => u16(Math.round(v * 100)),
+  },
+  {
+    pid: 0x11,
+    key: 'throttlePct',
+    fast: true,
+    name: 'Throttle position',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    // Wideband O2 sensor 1 equivalence ratio (lambda); converted to gasoline AFR.
+    pid: 0x24,
+    key: 'afr',
+    fast: true,
+    name: 'Wideband air/fuel ratio',
+    unit: ':1',
+    bytes: 4,
+    decode: (b) => ((b[0] * 256 + b[1]) * 2 * 14.7) / 65536,
+    encode: (v) => [...u16(Math.round((v / 14.7) * 32768)), 0, 0],
+  },
+  {
+    pid: 0x33,
+    key: 'baroKpa',
+    name: 'Barometric pressure',
+    unit: 'kPa',
+    bytes: 1,
+    decode: (b) => b[0],
+    encode: (v) => [Math.round(v)],
+  },
+  {
+    pid: 0x42,
+    key: 'batteryV',
+    name: 'Control module voltage',
+    unit: 'V',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 1000,
+    encode: (v) => u16(Math.round(v * 1000)),
+  },
+  {
+    pid: 0x26,
+    key: 'afrB2',
+    fast: true,
+    name: 'Air/fuel ratio bank 2 (wideband)',
+    unit: ':1',
+    bytes: 4,
+    decode: (b) => ((b[0] * 256 + b[1]) * 2 * 14.7) / 65536,
+    encode: (v) => [...u16(Math.round((v / 14.7 / 2) * 65536)), 0x80, 0x00],
+  },
+  {
+    pid: 0x15,
+    key: 'o2B1S2V',
+    name: 'O2 sensor bank 1 after catalyst',
+    unit: 'V',
+    bytes: 2,
+    decode: (b) => b[0] / 200,
+    encode: (v) => [Math.round(v * 200), 0xff],
+  },
+  {
+    pid: 0x19,
+    key: 'o2B2S2V',
+    name: 'O2 sensor bank 2 after catalyst',
+    unit: 'V',
+    bytes: 2,
+    decode: (b) => b[0] / 200,
+    encode: (v) => [Math.round(v * 200), 0xff],
+  },
+  {
+    pid: 0x2f,
+    key: 'fuelLevelPct',
+    name: 'Fuel level',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    pid: 0x3c,
+    key: 'catTempB1C',
+    name: 'Catalyst temperature bank 1',
+    unit: '°C',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 10 - 40,
+    encode: (v) => u16(Math.round((v + 40) * 10)),
+  },
+  {
+    pid: 0x3d,
+    key: 'catTempB2C',
+    name: 'Catalyst temperature bank 2',
+    unit: '°C',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 10 - 40,
+    encode: (v) => u16(Math.round((v + 40) * 10)),
+  },
+  {
+    pid: 0x43,
+    key: 'absLoadPct',
+    name: 'Absolute load',
+    unit: '%',
+    bytes: 2,
+    decode: (b) => ((b[0] * 256 + b[1]) * 100) / 255,
+    encode: (v) => u16(Math.round((v * 255) / 100)),
+  },
+  {
+    pid: 0x44,
+    key: 'commandedAfr',
+    name: 'Commanded air/fuel ratio',
+    unit: ':1',
+    bytes: 2,
+    decode: (b) => ((b[0] * 256 + b[1]) * 2 * 14.7) / 65536,
+    encode: (v) => u16(Math.round((v / 14.7 / 2) * 65536)),
+  },
+  {
+    pid: 0x45,
+    key: 'relThrottlePct',
+    fast: true,
+    name: 'Relative throttle position',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    pid: 0x46,
+    key: 'ambientC',
+    name: 'Ambient air temperature',
+    unit: '°C',
+    bytes: 1,
+    decode: (b) => b[0] - 40,
+    encode: (v) => [Math.round(v + 40)],
+  },
+  {
+    pid: 0x49,
+    key: 'pedalPct',
+    fast: true,
+    name: 'Accelerator pedal position',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    pid: 0x4c,
+    key: 'commandedThrottlePct',
+    name: 'Commanded throttle',
+    unit: '%',
+    bytes: 1,
+    decode: (b) => (b[0] * 100) / 255,
+    encode: (v) => [Math.round((v * 255) / 100)],
+  },
+  {
+    pid: 0x5c,
+    key: 'oilTempC',
+    name: 'Engine oil temperature',
+    unit: '°C',
+    bytes: 1,
+    decode: (b) => b[0] - 40,
+    encode: (v) => [Math.round(v + 40)],
+  },
+  {
+    pid: 0x5e,
+    key: 'fuelRateLph',
+    name: 'Fuel rate',
+    unit: 'L/h',
+    bytes: 2,
+    decode: (b) => (b[0] * 256 + b[1]) / 20,
+    encode: (v) => u16(Math.round(v * 20)),
+  },
+];
+
+export const PID_BY_NUMBER = new Map<number, PidDefinition>(OBD2_PIDS.map((p) => [p.pid, p]));
+
+export const KPA_TO_PSI = 0.145038;
+export const STANDARD_BARO_KPA = 101.3;
+
+export function boostPsiFromMap(mapKpa: number, baroKpa: number = STANDARD_BARO_KPA): number {
+  return (mapKpa - baroKpa) * KPA_TO_PSI;
+}

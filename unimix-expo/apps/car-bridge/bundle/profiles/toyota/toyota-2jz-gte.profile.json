@@ -1,0 +1,71 @@
+{
+  "id": "toyota-2jz-gte",
+  "make": "Toyota",
+  "model": "Supra (JZA80)",
+  "engine": "2JZ-GTE",
+  "displacementL": 3,
+  "cylinders": 6,
+  "aspiration": "twin-turbo",
+  "compressionRatio": 8.5,
+  "redlineRpm": 6800,
+  "stockPowerHp": 276,
+  "vehicles": [
+    "Toyota Supra Turbo (JZA80)",
+    "Toyota Aristo V (JZS161)"
+  ],
+  "vinWmiPrefixes": [
+    "JT2",
+    "JT3",
+    "JT8",
+    "JTH"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 6,
+      "max": 10
+    },
+    "aftermarket": {
+      "min": 10,
+      "max": 18
+    },
+    "absoluteMax": 25
+  },
+  "timingDeg": {
+    "idle": 10,
+    "cruise": 15,
+    "wot": 20,
+    "retardPerPsi": 0.5,
+    "maxTotal": 28
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 93
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Sequential twin turbo. Values above stock-safe assume upgraded fueling and a knock monitor."
+  ]
+}

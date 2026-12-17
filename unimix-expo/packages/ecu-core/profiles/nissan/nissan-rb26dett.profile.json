@@ -1,0 +1,72 @@
+{
+  "id": "nissan-rb26dett",
+  "make": "Nissan",
+  "model": "Skyline GT-R (R32/R33/R34)",
+  "engine": "RB26DETT",
+  "displacementL": 2.6,
+  "cylinders": 6,
+  "aspiration": "twin-turbo",
+  "compressionRatio": 8.5,
+  "redlineRpm": 8000,
+  "stockPowerHp": 280,
+  "vehicles": [
+    "Nissan Skyline GT-R (BNR32)",
+    "Nissan Skyline GT-R (BCNR33)",
+    "Nissan Skyline GT-R (BNR34)"
+  ],
+  "vinWmiPrefixes": [
+    "JN1",
+    "JN3",
+    "JN6",
+    "JN8"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 6,
+      "max": 10
+    },
+    "aftermarket": {
+      "min": 10,
+      "max": 22
+    },
+    "absoluteMax": 25
+  },
+  "timingDeg": {
+    "idle": 12,
+    "cruise": 18,
+    "wot": 20,
+    "retardPerPsi": 0.5,
+    "maxTotal": 28
+  },
+  "fuel": {
+    "minOctane": 95,
+    "recommendedOctane": 98
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Twin turbo with ATTESA AWD. High-boost use assumes forged internals and upgraded fuel system."
+  ]
+}

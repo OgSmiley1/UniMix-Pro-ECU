@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "UniMix Pro ECU",
+    "slug": "unimix-pro-ecu",
+    "version": "0.3.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "bundleIdentifier": "com.unimix.proecu",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "UniMix connects to your OBD-II Bluetooth adapter to read live engine data."
+      }
+    },
+    "android": {
+      "package": "com.unimix.proecu",
+      "permissions": [
+        "BLUETOOTH",
+        "BLUETOOTH_ADMIN",
+        "BLUETOOTH_SCAN",
+        "BLUETOOTH_CONNECT",
+        "ACCESS_FINE_LOCATION",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "ACCESS_WIFI_STATE"
+      ],
+      "versionCode": 3
+    },
+    "plugins": [
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [],
+          "bluetoothAlwaysPermission": "UniMix connects to your OBD-II Bluetooth adapter to read live engine data."
+        }
+      ],
+      "./plugins/with-library-buildconfig"
+    ],
+    "description": "Universal ECU diagnostics and tuning: Bluetooth OBD-II scan, live data, safe tune workflow, WiFi bridge."
+  }
+}

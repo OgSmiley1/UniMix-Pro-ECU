@@ -1,0 +1,25 @@
+{
+  "name": "@unimix/ecu-core",
+  "version": "0.1.0",
+  "private": true,
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "profiles"
+  ],
+  "scripts": {
+    "build": "node scripts/gen-bundled-profiles.js && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist",
+    "check": "node scripts/core-check.js && node scripts/car-check.js"
+  },
+  "dependencies": {
+    "@unimix/shared-types": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "~5.9.3"
+  }
+}

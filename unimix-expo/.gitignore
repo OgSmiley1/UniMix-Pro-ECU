@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.turbo/
+*.log
+logs/
+.env
+.DS_Store
+coverage/
+.expo/
+car-logs/
+apps/mobile-app/android/
+apps/mobile-app/ios/
+apps/mobile-app/modules/*/android/build/

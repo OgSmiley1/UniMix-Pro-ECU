@@ -1,0 +1,34 @@
+{
+  "name": "unimix-pro-ecu",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UniMix Pro ECU - universal ECU diagnostics and tuning platform (OBD-II over Bluetooth first, USB/CAN next)",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "bootstrap": "pnpm install",
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "smoke": "pnpm --filter @unimix/backend-api run smoke",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "check:core": "pnpm --filter @unimix/ecu-core run check",
+    "check:car": "pnpm --filter @unimix/car-bridge run check",
+    "bundle:car": "pnpm --filter @unimix/car-bridge run bundle"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.2",
+    "turbo": "^2.11.14",
+    "typescript": "~5.9.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "@serialport/bindings-cpp"
+    ]
+  }
+}

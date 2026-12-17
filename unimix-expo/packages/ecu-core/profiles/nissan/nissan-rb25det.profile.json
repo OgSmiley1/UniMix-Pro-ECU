@@ -1,0 +1,71 @@
+{
+  "id": "nissan-rb25det",
+  "make": "Nissan",
+  "model": "Skyline GT-T (R33/R34) / Stagea",
+  "engine": "RB25DET",
+  "displacementL": 2.5,
+  "cylinders": 6,
+  "aspiration": "turbo",
+  "compressionRatio": 8.5,
+  "redlineRpm": 7500,
+  "stockPowerHp": 250,
+  "vehicles": [
+    "Nissan Skyline GT-T (R33/ER34)",
+    "Nissan Stagea 260RS"
+  ],
+  "vinWmiPrefixes": [
+    "JN1",
+    "JN3",
+    "JN6",
+    "JN8"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 6,
+      "max": 10
+    },
+    "aftermarket": {
+      "min": 10,
+      "max": 16
+    },
+    "absoluteMax": 20
+  },
+  "timingDeg": {
+    "idle": 12,
+    "cruise": 18,
+    "wot": 20,
+    "retardPerPsi": 0.5,
+    "maxTotal": 28
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 95
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "NEO variant uses VCT; confirm variant before writing."
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "id": "nissan-rb20det",
+  "make": "Nissan",
+  "model": "Skyline GTS-t / Laurel / Cefiro",
+  "engine": "RB20DET",
+  "displacementL": 2,
+  "cylinders": 6,
+  "aspiration": "turbo",
+  "compressionRatio": 8.5,
+  "redlineRpm": 7500,
+  "stockPowerHp": 210,
+  "vehicles": [
+    "Nissan Skyline GTS-t (R32/R33)",
+    "Nissan Laurel (C33/C34)"
+  ],
+  "vinWmiPrefixes": [
+    "JN1",
+    "JN3",
+    "JN6",
+    "JN8"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotBoost": {
+      "min": 11.5,
+      "max": 12.2
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "boostPsi": {
+    "stockSafe": {
+      "min": 5,
+      "max": 8
+    },
+    "aftermarket": {
+      "min": 8,
+      "max": 14
+    },
+    "absoluteMax": 17
+  },
+  "timingDeg": {
+    "idle": 12,
+    "cruise": 18,
+    "wot": 20,
+    "retardPerPsi": 0.5,
+    "maxTotal": 28
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 95
+  },
+  "safetyRules": [
+    "Never target lean AFR under boost: keep WOT boost AFR within the profile range.",
+    "Raising boost above stock-safe requires working knock feedback (knock sensor / knock monitoring).",
+    "Timing is octane-aware: pull timing as boost rises (retardPerPsi) and never exceed the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Stock turbo and airflow meter are the limiting factors; do not exceed the aftermarket range on stock internals."
+  ]
+}

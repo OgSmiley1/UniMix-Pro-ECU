@@ -1,0 +1,56 @@
+{
+  "id": "toyota-2jz-ge",
+  "make": "Toyota",
+  "model": "Supra / Aristo / Lexus IS300",
+  "engine": "2JZ-GE",
+  "displacementL": 3,
+  "cylinders": 6,
+  "aspiration": "na",
+  "compressionRatio": 10,
+  "redlineRpm": 6800,
+  "stockPowerHp": 220,
+  "vehicles": [
+    "Lexus IS300 (JCE10)",
+    "Toyota Supra non-turbo (JZA80)",
+    "Toyota Aristo 3.0Q (JZS147)"
+  ],
+  "vinWmiPrefixes": [
+    "JT2",
+    "JT3",
+    "JT8",
+    "JTH",
+    "JTJ"
+  ],
+  "afr": {
+    "idle": {
+      "min": 14.5,
+      "max": 15
+    },
+    "cruise": {
+      "min": 14.2,
+      "max": 14.9
+    },
+    "wotNa": {
+      "min": 12.5,
+      "max": 13.2
+    }
+  },
+  "timingDeg": {
+    "idle": 10,
+    "cruise": 15,
+    "wot": 26,
+    "maxTotal": 34
+  },
+  "fuel": {
+    "minOctane": 91,
+    "recommendedOctane": 93
+  },
+  "safetyRules": [
+    "Naturally aspirated: boost targets are rejected.",
+    "Keep WOT AFR inside the profile range and timing within the profile maximum.",
+    "Always simulate, confirm and take a rollback snapshot before any write."
+  ],
+  "notes": [
+    "Naturally aspirated 2JZ. Boost, popcorn and anti-lag features are not offered."
+  ]
+}
