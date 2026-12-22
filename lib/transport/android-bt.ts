@@ -14,14 +14,15 @@ import { Transport, TransportError, TransportInfo, TransportState } from './type
  * lights up and covers that gap; in a plain browser tab it stays dormant.
  */
 
-type Payload = { address?: string; hex?: string; message?: string; wrote?: number };
+type Payload = { address?: string; hex?: string; message?: string; wrote?: number; id?: string };
 
 export interface NativeBridge {
   isAvailable(): boolean;
   isEnabled(): boolean;
   requestPermissions(): void;
   listPairedDevicesJson(): string;
-  connect(address: string): string;
+  /** Result arrives as a 'connected' or 'connect-failed' event with the same id. */
+  connectAsync(address: string, id: string): void;
   disconnect(): void;
   writeHex(hex: string): string;
   /** Save a text file to Downloads (Android 10+) or the app's files folder. Returns JSON. */
@@ -31,7 +32,7 @@ export interface NativeBridge {
 }
 
 interface AndroidBluetoothFacade {
-  __emit(type: 'connected' | 'disconnected' | 'data' | 'error', payload: Payload): void;
+  __emit(type: 'connected' | 'connect-failed' | 'disconnected' | 'data' | 'error', payload: Payload): void;
   __onPermissionGranted(): void;
   __onPermissionDenied(missing: string[]): void;
   _subscribers: Set<(evt: { type: string; payload: Payload }) => void>;
@@ -44,6 +45,8 @@ declare global {
   }
 }
 
+let attempts = 0;
+
 function installFacade(): AndroidBluetoothFacade {
   if (typeof window === 'undefined') {
     throw new TransportError('Android bridge requires a window');
@@ -53,7 +56,7 @@ function installFacade(): AndroidBluetoothFacade {
   const facade: AndroidBluetoothFacade = {
     _subscribers: subs,
     __emit(type, payload) {
-      for (const s of subs) s({ type, payload });
+      for (const s of [...subs]) s({ type, payload });
     },
     __onPermissionGranted() {
       for (const s of subs) s({ type: 'permission', payload: { message: 'granted' } as Payload });
@@ -136,44 +139,54 @@ export class AndroidBluetoothTransport implements Transport {
   async connect(): Promise<void> {
     const native = window.AndroidBluetoothNative;
     if (!native) throw new TransportError('Not running inside the AutiQ Android app');
+    this.release();
     this.setState('connecting');
     const facade = installFacade();
-    this.offBridge = () => {
-      facade._subscribers.forEach((fn) => facade._subscribers.delete(fn));
-    };
-    facade._subscribers.add((evt) => {
-      if (evt.type === 'data' && evt.payload.hex) {
-        const bytes = hexToBytes(evt.payload.hex);
-        this.emitter.emit('data', bytes);
-      } else if (evt.type === 'disconnected') {
-        this.setState('disconnected');
-      } else if (evt.type === 'error') {
-        this.setState('error', new TransportError(evt.payload.message || 'bridge error'));
-      } else if (evt.type === 'connected') {
-        // handled by connect()'s awaited response below.
-      }
-    });
-    const result = JSON.parse(native.connect(this.target.address));
-    if (!result.ok) {
-      this.setState('error', new TransportError(result.error || 'connect failed'));
-      throw new TransportError(result.error || 'connect failed');
+    const id = `c${++attempts}`;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onEvent = ({ type, payload }: { type: string; payload: Payload }) => {
+          if (type === 'connected' && payload.id === id) resolve();
+          else if (type === 'connect-failed' && payload.id === id) reject(new TransportError(payload.message || 'Could not connect'));
+          else if (type === 'data' && payload.hex) this.emitter.emit('data', hexToBytes(payload.hex));
+          else if (type === 'disconnected') {
+            reject(new TransportError('The adapter closed the connection'));
+            if (this._state === 'connected') this.setState('disconnected');
+          }
+        };
+        facade._subscribers.add(onEvent);
+        const timer = setTimeout(() => reject(new TransportError('The adapter did not answer in time')), 30_000);
+        // Remove only this connection's listener; others belong to someone else.
+        this.offBridge = () => {
+          clearTimeout(timer);
+          facade._subscribers.delete(onEvent);
+          reject(new TransportError('Cancelled'));
+        };
+        native.connectAsync(this.target.address, id);
+      });
+    } catch (e) {
+      this.release();
+      native.disconnect();
+      this.setState('error', e as Error);
+      throw e;
     }
     this._info = {
       kind: 'ble',
-      label: this.target.name || 'Bluetooth Classic ELM327',
+      label: this.target.name || 'Bluetooth ELM327',
       deviceId: this.target.address,
       vendor: 'SPP (Android native)',
     };
     this.setState('connected');
   }
 
-  async disconnect(): Promise<void> {
-    const native = window.AndroidBluetoothNative;
-    try {
-      native?.disconnect();
-    } catch {}
+  private release() {
     this.offBridge?.();
     this.offBridge = null;
+  }
+
+  async disconnect(): Promise<void> {
+    this.release();
+    window.AndroidBluetoothNative?.disconnect();
     this._info = null;
     this.setState('disconnected');
   }

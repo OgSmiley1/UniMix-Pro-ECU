@@ -28,13 +28,16 @@ export function evaluateHealth(r: Record<number, ReadingSample>, t: VariantThres
     const [lo, hi] = t.coolantNormalC;
     if (ect >= t.coolantHotC) out.push({ key: 'ect', label: 'Coolant', level: 'fault', detail: `${ect} °C: overheating (limit ${t.coolantHotC} °C). Stop and let it cool.` });
     else if (ect > hi) out.push({ key: 'ect', label: 'Coolant', level: 'watch', detail: `${ect} °C: above the normal ${lo}–${hi} °C.` });
-    else if (ect < lo) out.push({ key: 'ect', label: 'Coolant', level: running ? 'watch' : 'ok', detail: `${ect} °C: not fully warm yet (normal ${lo}–${hi} °C). Judge trims only once warm.` });
+    else if (ect < lo) out.push({ key: 'ect', label: 'Coolant', level: 'ok', detail: `${ect} °C: not fully warm yet (normal ${lo}–${hi} °C). Judge trims only once warm.` });
     else out.push({ key: 'ect', label: 'Coolant', level: 'ok', detail: `${ect} °C: normal.` });
   }
 
   const volt = v(r, 0x42);
   if (volt !== null) {
-    const [lo, hi] = t.chargingV;
+    // The adapter measures at the OBD plug and clones are only roughly accurate.
+    const slack = r[0x42].source === 'adapter' ? 0.4 : 0;
+    const lo = t.chargingV[0] - slack;
+    const hi = t.chargingV[1] + slack;
     if (running) {
       if (volt < lo) out.push({ key: 'volt', label: 'Charging', level: 'watch', detail: `${volt.toFixed(1)} V with the engine running: below ${lo} V. Check the alternator, belt and battery terminals.` });
       else if (volt > hi) out.push({ key: 'volt', label: 'Charging', level: 'fault', detail: `${volt.toFixed(1)} V: overcharging (above ${hi} V).` });

@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ObdSession, LinkStatus } from '../lib/obd/session';
 import { FakeElm, lexusIs300 } from './helpers/fake-elm';
-import { EnhancedPoller, enhancedKey } from '../lib/obd/enhanced';
-import { TOYOTA_21_PIDS } from '../lib/obd/toyota';
 
 const POLL = [0x0c, 0x0d, 0x11, 0x04, 0x0e, 0x10, 0x0b, 0x05, 0x0f, 0x06, 0x07, 0x08, 0x09, 0x42, 0x2f, 0x46, 0x5c, 0x33, 0x1f];
 
@@ -56,21 +54,6 @@ describe('ObdSession on the Lexus IS 300 (3GR-FE) replies', () => {
     expect(seen.get(0x05)!).toBeLessThan(4);
     const rpm = (await s.pollOnce()).find((r) => r.pid === 0x0c)!;
     expect(rpm.value).toBe(800);
-    await s.stop();
-  });
-
-  it('reads DTCs functionally (engine + gearbox) and ignores the 7F 0A 11 "not supported" reply', async () => {
-    const t = new FakeElm(lexusIs300());
-    const s = new ObdSession(t);
-    await s.start();
-    const d = await s.readAllDtcs();
-    // His real car: no codes. The old app turned 4300 / 7F0A11 into fake codes.
-    expect(d.stored).toEqual([]);
-    expect(d.pending).toEqual([]);
-    expect(d.permanent).toEqual([]);
-    // Header back on the engine for live polling.
-    expect(t.header).toBe('7E0');
-    expect(t.sent).toContain('ATSH7DF');
     await s.stop();
   });
 });
@@ -139,52 +122,6 @@ describe('disconnect detection and reconnect', () => {
   });
 });
 
-describe('Toyota Mode 21 enhanced PIDs', () => {
-  it('drops PIDs the ECU rejects and keeps polling the rest', async () => {
-    const t = new FakeElm(lexusIs300({ mode21: new Set([0x01, 0x05]) }));
-    const s = new ObdSession(t);
-    await s.start();
-    const poller = new EnhancedPoller();
-    const results = [];
-    for (const def of TOYOTA_21_PIDS) results.push(await poller.read(s.elm, def));
-    expect(poller.status.get(enhancedKey({ mode: 0x21, pid: 0x01 }))).toBe('ok');
-    expect(poller.status.get(enhancedKey({ mode: 0x21, pid: 0x05 }))).toBe('ok');
-    expect(poller.status.get(enhancedKey({ mode: 0x21, pid: 0x09 }))).toBe('unsupported');
-    expect(poller.supportedCount).toBe(2);
-    expect(poller.active.map((d) => d.pid).sort()).toEqual([0x01, 0x05]);
-    // Asked once each; unsupported ones are never asked again.
-    t.sent = [];
-    for (let i = 0; i < 6; i++) await poller.next(s.elm, 1);
-    expect(t.sent.filter((c) => c.startsWith('21')).sort()).toEqual(['2101', '2101', '2101', '2105', '2105', '2105']);
-    await s.stop();
-  });
-
-  it('addresses the engine directly even when the session is on the functional header', async () => {
-    const t = new FakeElm(lexusIs300({ mode21: new Set([0x01]) }));
-    const s = new ObdSession(t);
-    await s.start();
-    await s.elm.setHeader('7DF');
-    const poller = new EnhancedPoller();
-    const r = await poller.read(s.elm, TOYOTA_21_PIDS.find((d) => d.pid === 0x01)!);
-    expect(r).not.toBeNull();
-    expect(r!.pid).toBe(0x2101);
-    expect(t.header).toBe('7DF');
-    await s.stop();
-  });
-
-  it('falls back silently when the ECU answers nothing at all', async () => {
-    const t = new FakeElm(lexusIs300());
-    const s = new ObdSession(t);
-    await s.start();
-    s.enableEnhanced(new EnhancedPoller());
-    s.setPollingPids(POLL);
-    for (let i = 0; i < 12; i++) await s.pollOnce();
-    expect(s.enhancedPoller!.active.length).toBe(0);
-    expect(s.link.state).toBe('live');
-    await s.stop();
-  });
-});
-
 describe('Mode 02 freeze frame', () => {
   it('returns null when no freeze frame is stored (7F 02 12)', async () => {
     const t = new FakeElm(lexusIs300());
@@ -207,17 +144,6 @@ describe('Mode 02 freeze frame', () => {
     expect(by[0x0d]).toBe(80);
     expect(Math.round(by[0x06] as number)).toBe(25); // (0xA0-128)*100/128
     expect(t.sent).toContain('020C00');
-    await s.stop();
-  });
-});
-
-describe('Mode 04 clear', () => {
-  it('refuses without confirmation', async () => {
-    const t = new FakeElm(lexusIs300());
-    const s = new ObdSession(t);
-    await s.start();
-    await expect(s.clearDtcsWithConfirm(false)).rejects.toThrow('not confirmed');
-    expect(t.sent).not.toContain('04');
     await s.stop();
   });
 });

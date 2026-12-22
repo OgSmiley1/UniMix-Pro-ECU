@@ -1,13 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import type { ReadingSample } from '../../lib/obd/modes';
 import type { Dtc } from '../../lib/obd/dtc';
 import { describeDtc } from '../../lib/obd/dtc';
+import { C, Card, Heading } from './ui';
 
 interface Props {
   readings: Record<number, ReadingSample>;
   dtcs: Dtc[];
-  vin: string | null;
-  profile?: string | null;
 }
 
 interface Finding {
@@ -19,9 +18,7 @@ interface Finding {
 
 /**
  * Local, deterministic rule-based analyzer. It never fabricates data and
- * only triggers rules from the numbers currently read. A remote AI endpoint
- * could expand these, but the user owns the call — the client ships no
- * credentials, no automatic upload.
+ * only triggers rules from the numbers currently read.
  */
 function analyze(readings: Record<number, ReadingSample>, dtcs: Dtc[]): Finding[] {
   const val = (pid: number) => (readings[pid]?.ok ? readings[pid].value : null);
@@ -111,84 +108,25 @@ function analyze(readings: Record<number, ReadingSample>, dtcs: Dtc[]): Finding[
     });
   }
 
-  if (findings.length === 0) {
-    findings.push({
-      severity: 'info',
-      title: 'Nothing jumping out from live data and DTCs',
-      evidence: 'No rule in the local analyzer matched the current sample',
-      nextSteps: [
-        'Drive through the symptoms once and watch for pending DTCs (Mode 07)',
-        'Capture a freeze-frame snapshot next time the complaint happens',
-      ],
-    });
-  }
   return findings;
 }
 
-export const AnalysisPanel: React.FC<Props> = ({ readings, dtcs, vin, profile }) => {
-  const [expanded, setExpanded] = useState<number | null>(0);
+const COLOR = { urgent: C.red, watch: C.amber, info: C.teal };
+
+export const AnalysisPanel: React.FC<Props> = ({ readings, dtcs }) => {
   const findings = useMemo(() => analyze(readings, dtcs), [readings, dtcs]);
   return (
-    <section className="p-5">
-      <header className="mb-4">
-        <h2 className="text-xs font-black tracking-[0.3em] uppercase" style={{ color: '#D9E6EA' }}>
-          Findings
-        </h2>
-        <p className="text-[10px] mt-1" style={{ color: '#6B8A95' }}>
-          Deterministic, local rules — this screen never writes to the ECU and never leaves the device
-        </p>
-        <p className="text-[9px] mt-1 font-mono tracking-widest" style={{ color: '#5B7680' }}>
-          VIN {vin || '—'} · PROFILE {profile || '—'}
-        </p>
-      </header>
-      <ol className="space-y-2">
-        {findings.map((f, i) => (
-          <li
-            key={i}
-            className="rounded-2xl p-3"
-            style={{
-              background: '#0F1A1E',
-              border: `1px solid ${
-                f.severity === 'urgent' ? 'rgba(242,106,106,0.3)' : f.severity === 'watch' ? 'rgba(242,182,74,0.25)' : 'rgba(101,214,194,0.12)'
-              }`,
-            }}
-          >
-            <button
-              onClick={() => setExpanded(expanded === i ? null : i)}
-              className="w-full text-left flex items-start gap-3"
-            >
-              <span
-                className="px-2 py-1 rounded-md text-[8px] font-black tracking-[0.25em]"
-                style={{
-                  background:
-                    f.severity === 'urgent' ? '#2A1A1F' : f.severity === 'watch' ? '#2A2218' : '#122520',
-                  color:
-                    f.severity === 'urgent' ? '#F26A6A' : f.severity === 'watch' ? '#F2B64A' : '#65D6C2',
-                }}
-              >
-                {f.severity.toUpperCase()}
-              </span>
-              <div className="flex-1">
-                <div className="text-[12px] font-black tracking-wide" style={{ color: '#E7F8F4' }}>
-                  {f.title}
-                </div>
-                <div className="text-[10px] font-mono mt-0.5" style={{ color: '#9EB7BF' }}>
-                  {f.evidence}
-                </div>
-              </div>
-            </button>
-            {expanded === i && (
-              <ul className="mt-2 pl-10 list-disc space-y-1 text-[11px]" style={{ color: '#D9E6EA' }}>
-                {f.nextSteps.map((s, k) => (
-                  <li key={k}>{s}</li>
-                ))}
-              </ul>
-            )}
-          </li>
-        ))}
-      </ol>
+    <section className="grid gap-3">
+      <Heading title="What to check" note={findings.length ? 'Based on the live values and codes read so far.' : 'Nothing in the live values or codes points to a fault. Read all modules in Codes for the full picture.'} />
+      {findings.map((f) => (
+        <Card key={f.title}>
+          <div className="text-[15px] font-bold" style={{ color: COLOR[f.severity] }}>{f.title}</div>
+          <p className="text-[13px] mt-1 leading-snug" style={{ color: C.dim }}>{f.evidence}</p>
+          <ol className="mt-2 pl-5 list-decimal grid gap-1 text-[14px] leading-snug" style={{ color: C.soft }}>
+            {f.nextSteps.map((x) => <li key={x}>{x}</li>)}
+          </ol>
+        </Card>
+      ))}
     </section>
   );
 };
-
-export default AnalysisPanel;

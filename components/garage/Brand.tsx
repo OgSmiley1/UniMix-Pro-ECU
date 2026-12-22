@@ -35,26 +35,3 @@ export const BrandMark: React.FC<{ size?: number; teal?: string; ink?: string }>
     <circle cx="32" cy="20" r="6" fill="none" stroke={teal} strokeOpacity="0.35" strokeWidth="0.8" />
   </svg>
 );
-
-export const BrandWordmark: React.FC<{ color?: string; teal?: string }> = ({
-  color = '#E7F8F4',
-  teal = '#65D6C2',
-}) => (
-  <div className="flex items-center gap-3">
-    <BrandMark size={28} />
-    <div>
-      <div
-        className="font-black tracking-[0.05em]"
-        style={{ color, fontFamily: 'IBM Plex Sans, ui-sans-serif, system-ui', fontSize: '18px', lineHeight: 1 }}
-      >
-        AutiQ <span style={{ color: teal }}>Garage</span>
-      </div>
-      <div
-        className="font-mono tracking-[0.3em] uppercase mt-0.5"
-        style={{ color: '#6B8A95', fontSize: '8px' }}
-      >
-        OBD-II Diagnostics · Telemetry · Logging · v0.2
-      </div>
-    </div>
-  </div>
-);

@@ -17,5 +17,5 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "include": ["App.tsx", "index.tsx", "components/**/*", "lib/**/*", "tests/**/*", "types.ts"]
+  "include": ["App.tsx", "index.tsx", "components/**/*", "lib/**/*", "tests/**/*", "globals.d.ts"]
 }

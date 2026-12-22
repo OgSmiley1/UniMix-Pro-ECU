@@ -64,9 +64,7 @@ Requirements:
    `adb install`).
 3. Open the file and install.
 4. In Android settings, pair the ELM327 first (PIN `1234` or `0000`),
-   then open **AutiQ Garage** and tap **Pair SPP**.
+   then open **AutiQ Garage** and tap **Find my adapter**.
 
-For BLE-only adapters (Vgate iCar 2 BLE etc.) and USB OTG adapters
-(FTDI / CH340 clones) the existing Web Bluetooth / Web Serial connect
-buttons work from inside the APK too, where the WebView supports
-them. The SPP path is the fallback the cheap clones actually need.
+Inside the APK the app uses Bluetooth Classic adapters only. BLE and USB
+adapters work from Chrome, where Web Bluetooth and Web Serial exist.

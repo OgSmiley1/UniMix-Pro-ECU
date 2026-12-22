@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 :root {
-  --ink: #0a1417;
+  --ink: #07100f;
   --ink-surface: #0f1a1e;
   --teal: #65d6c2;
   --fog: #9eb7bf;
@@ -17,10 +17,10 @@ body,
   background: var(--ink);
   color: #d9e6ea;
   font-family:
-    'IBM Plex Sans',
-    ui-sans-serif,
     system-ui,
-    -apple-system;
+    -apple-system,
+    Roboto,
+    sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -40,9 +40,27 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Fine signal-trace dividers used throughout the Oscilloscope Atelier look. */
-.hr-trace {
-  background-image: linear-gradient(90deg, transparent, rgba(101, 214, 194, 0.3), transparent);
-  height: 1px;
-  border: none;
+.app-height {
+  height: 100vh;
+  height: 100dvh;
+}
+
+@keyframes air {
+  to {
+    stroke-dashoffset: -80;
+  }
+}
+.air {
+  animation: air 2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .air {
+    animation: none;
+  }
+}
+button:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
 }

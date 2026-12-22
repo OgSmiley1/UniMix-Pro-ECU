@@ -1,7 +1,7 @@
 {
   "name": "autiq-garage",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -27,5 +27,5 @@
     "vite": "^6.2.0",
     "vitest": "^2.1.0"
   },
-  "description": "OBD-II Diagnostics, Live Telemetry & Data Logging for ELM327 adapters (Lexus-focused). Read-only; no tuning or reflashing."
+  "description": "Reads and clears trouble codes in every module, shows live data and sends commands through ELM327 adapters. Lexus IS focused; no reflashing."
 }

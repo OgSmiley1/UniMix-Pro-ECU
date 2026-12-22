@@ -12,12 +12,13 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.IOException
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -40,11 +41,11 @@ class BluetoothSppBridge(
     private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
     private val adapter: BluetoothAdapter? = BluetoothAdapter.getDefaultAdapter()
-    private var socket: BluetoothSocket? = null
-    private var input: InputStream? = null
-    private var output: OutputStream? = null
-    private val reading = AtomicBoolean(false)
-    private var reader: Thread? = null
+    @Volatile private var socket: BluetoothSocket? = null
+    @Volatile private var output: OutputStream? = null
+
+    /** Raised by every connect and disconnect, so a slow attempt can tell it was replaced. */
+    private val generation = AtomicInteger(0)
 
     @JavascriptInterface
     fun isAvailable(): Boolean = adapter != null
@@ -82,58 +83,87 @@ class BluetoothSppBridge(
     }
 
     /**
-     * Open an SPP socket to the given MAC address. Falls back to the
-     * reflection-based insecure channel 1 when secure RFCOMM fails, which
-     * is a well-known workaround for bargain adapters.
+     * Open an SPP socket without blocking the page. The result arrives as a
+     * "connected" or "connect-failed" event carrying the same id.
+     */
+    @JavascriptInterface
+    fun connectAsync(address: String, id: String) {
+        val mine = generation.incrementAndGet()
+        closeSocket()
+        thread(start = true, name = "AutiQ-SPP-connect") {
+            val failure = try {
+                val s = openSocket(address)
+                val current = synchronized(this) {
+                    if (generation.get() == mine) {
+                        socket = s
+                        output = s.outputStream
+                        true
+                    } else false
+                }
+                if (current) {
+                    emit("connected", JSONObject().put("address", address).put("id", id).toString())
+                    readLoop(s, s.inputStream)
+                    return@thread
+                }
+                closeQuietly(s)
+                "Cancelled"
+            } catch (se: SecurityException) {
+                "Bluetooth permission denied"
+            } catch (t: Throwable) {
+                t.message ?: t.javaClass.simpleName
+            }
+            emit("connect-failed", JSONObject().put("id", id).put("message", failure).toString())
+        }
+    }
+
+    /**
+     * Try the standard SPP service first. Bargain adapters often need the
+     * well-known workaround of opening RFCOMM channel 1 directly.
      */
     @SuppressLint("MissingPermission")
-    @JavascriptInterface
-    fun connect(address: String): String {
-        val a = adapter ?: return error("Bluetooth adapter not available")
-        return try {
-            val device: BluetoothDevice = a.getRemoteDevice(address)
+    private fun openSocket(address: String): BluetoothSocket {
+        val a = adapter ?: throw IOException("This phone has no Bluetooth")
+        if (!a.isEnabled) throw IOException("Bluetooth is turned off")
+        val device: BluetoothDevice = a.getRemoteDevice(address)
+        try {
             a.cancelDiscovery()
-
-            val s = try {
-                device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
-            } catch (first: Throwable) {
-                try {
-                    val fallback = device.javaClass
-                        .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-                        .invoke(device, 1) as BluetoothSocket
-                    fallback.connect()
-                    fallback
-                } catch (second: Throwable) {
-                    return error(
-                        "SPP connect failed: ${first.message ?: first.javaClass.simpleName}" +
-                            " / fallback: ${second.message ?: second.javaClass.simpleName}",
-                    )
-                }
+        } catch (_: SecurityException) {
+            // Only needed when a scan is running; the connection can go ahead.
+        }
+        val standard = device.createRfcommSocketToServiceRecord(SPP_UUID)
+        try {
+            standard.connect()
+            return standard
+        } catch (first: IOException) {
+            closeQuietly(standard)
+            val fallback = device.javaClass
+                .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                .invoke(device, 1) as BluetoothSocket
+            try {
+                fallback.connect()
+                return fallback
+            } catch (second: IOException) {
+                closeQuietly(fallback)
+                throw IOException("The adapter did not accept the connection (${first.message})")
             }
-            socket = s
-            input = s.inputStream
-            output = s.outputStream
-            reading.set(true)
-            reader = thread(start = true, name = "AutiQ-SPP-reader") { readLoop() }
-            emit("connected", JSONObject().put("address", address).toString())
-            ok(JSONObject().put("address", address))
-        } catch (se: SecurityException) {
-            error("Bluetooth permission denied")
-        } catch (t: Throwable) {
-            error(t.message ?: t.javaClass.simpleName)
         }
     }
 
     @JavascriptInterface
     fun disconnect() {
-        reading.set(false)
-        try { input?.close() } catch (_: Throwable) {}
-        try { output?.close() } catch (_: Throwable) {}
-        try { socket?.close() } catch (_: Throwable) {}
-        input = null; output = null; socket = null
-        reader?.interrupt()
-        reader = null
-        emit("disconnected", "{}")
+        generation.incrementAndGet()
+        closeSocket()
+    }
+
+    @Synchronized
+    private fun closeSocket() {
+        socket?.let { closeQuietly(it) }
+        socket = null
+        output = null
+    }
+
+    private fun closeQuietly(s: BluetoothSocket) {
+        try { s.close() } catch (_: Throwable) {}
     }
 
     /**
@@ -158,13 +188,13 @@ class BluetoothSppBridge(
         disconnect()
     }
 
-    private fun readLoop() {
-        val buf = ByteArray(256)
+    /** Forward bytes until this socket ends. A replaced socket ends silently. */
+    private fun readLoop(mine: BluetoothSocket, stream: InputStream) {
+        val buf = ByteArray(1024)
         try {
-            val stream = input ?: return
-            while (reading.get()) {
+            while (socket === mine) {
                 val n = stream.read(buf)
-                if (n <= 0) continue
+                if (n < 0) break
                 val hex = buildString(n * 2) {
                     for (i in 0 until n) {
                         val b = buf[i].toInt() and 0xff
@@ -172,17 +202,19 @@ class BluetoothSppBridge(
                         append(HEX[b and 0x0f])
                     }
                 }
-                emit("data", JSONObject().put("hex", hex).toString())
+                if (socket === mine) emit("data", JSONObject().put("hex", hex).toString())
             }
-        } catch (t: Throwable) {
-            if (reading.get()) emit("error", JSONObject().put("message", t.message ?: "read failed").toString())
-        } finally {
+        } catch (_: IOException) {
+            // Out of range, unplugged or closed: reported below when still current.
+        }
+        if (socket === mine) {
+            closeSocket()
             emit("disconnected", "{}")
         }
     }
 
     /**
-     * Save a text file (drive-log CSV) where the user can find it.
+     * Save a text file (CSV or report) where the user can find it.
      * Android 10+: the public Downloads folder through MediaStore, no
      * permission needed. Older: the app's own Downloads folder.
      */
@@ -233,7 +265,7 @@ class BluetoothSppBridge(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             activity.runOnUiThread {
-                activity.startActivity(Intent.createChooser(send, "Share drive log"))
+                activity.startActivity(Intent.createChooser(send, "Share file"))
             }
             ok(JSONObject().put("where", "share sheet"))
         } catch (t: Throwable) {
