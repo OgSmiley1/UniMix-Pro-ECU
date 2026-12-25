@@ -155,7 +155,7 @@ export class AndroidBluetoothTransport implements Transport {
           }
         };
         facade._subscribers.add(onEvent);
-        const timer = setTimeout(() => reject(new TransportError('The adapter did not answer in time')), 30_000);
+        const timer = setTimeout(() => reject(new TransportError('The adapter did not answer in time')), 45_000);
         // Remove only this connection's listener; others belong to someone else.
         this.offBridge = () => {
           clearTimeout(timer);

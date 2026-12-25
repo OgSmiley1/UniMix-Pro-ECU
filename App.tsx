@@ -10,6 +10,10 @@ import { createLogStore, exportCsv } from './lib/logging/store';
 import { evaluateHealth } from './lib/vehicles/health';
 import type { Transport } from './lib/transport/types';
 import { LexusIsVariant, bestLexusIsGuess, LEXUS_IS_VARIANTS, thresholdsFor } from './lib/vehicles/lexus-is';
+import { SprintTimer, TripMeter } from './lib/vehicles/trip';
+import { CodeNote, loadHistory, recordClears, recordScan, saveHistory } from './lib/storage/history';
+import { loadLastAdapter, saveLastAdapter } from './lib/storage/adapter';
+import type { Point } from './components/garage/Graph';
 import { UserSetup, loadSetup, saveSetup } from './lib/storage/custom';
 import { Dashboard } from './components/garage/Dashboard';
 import { CodesPanel } from './components/garage/CodesPanel';
@@ -31,6 +35,8 @@ const TABS = [
   ['console', 'Console'],
   ['more', 'More'],
 ] as const;
+/** How much of each reading the graphs keep. */
+const TRACE_MS = 120_000;
 type Tab = (typeof TABS)[number][0];
 
 const App: React.FC = () => {
@@ -59,6 +65,14 @@ const App: React.FC = () => {
   const [freezeFrame, setFreezeFrame] = useState<FreezeFrame | null | undefined>();
   const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [selfTest, setSelfTest] = useState<SelfTestResult | null>(null);
+
+  const [notes, setNotes] = useState<Record<string, CodeNote>>({});
+  const traces = useRef<Record<number, Point[]>>({});
+  const trip = useRef(new TripMeter());
+  const [sprint, setSprint] = useState<SprintTimer | null>(null);
+  const sprintRef = useRef<SprintTimer | null>(null);
+  // Go back to the last adapter by itself only when the app opens, not after a disconnect.
+  const [autoConnect, setAutoConnect] = useState(true);
 
   const recorder = useRef(new DriveRecorder());
   const [recording, setRecording] = useState(false);
@@ -101,8 +115,22 @@ const App: React.FC = () => {
     setFreezeFrame(undefined);
     setReadiness(null);
     setSelfTest(null);
-    const s = new ObdSession(transport);
-    s.on('link', setLink);
+    setNotes({});
+    setAutoConnect(false);
+    traces.current = {};
+    trip.current = new TripMeter();
+    sprintRef.current = null;
+    setSprint(null);
+    const s = new ObdSession(transport, { hint: loadLastAdapter()?.protocol });
+    s.on('link', (l) => {
+      setLink(l);
+      if (l.state === 'waiting') setError(null);
+      if (l.state !== 'live') return;
+      const guess = bestLexusIsGuess(s.summary.vin);
+      if (guess) setVariant((v) => v ?? guess);
+      const info = transport.info();
+      if (info?.deviceId && info.vendor?.startsWith('SPP')) saveLastAdapter({ name: info.label, address: info.deviceId, protocol: s.summary.protocol });
+    });
     s.on('warning', setError);
     s.on('phase', ({ phase: p, message }) => {
       setPhase(p);
@@ -115,6 +143,17 @@ const App: React.FC = () => {
     s.on('reading', (r) => {
       queue[r.pid] = r;
       recorder.current.add(r);
+      trip.current.add(r);
+      const timing = sprintRef.current;
+      if (timing) {
+        timing.add(r);
+        if (timing.state === 'done' || timing.state === 'aborted') s.setFocus(null);
+      }
+      if (r.ok && r.value !== null) {
+        const line = (traces.current[r.pid] ??= []);
+        line.push({ t: r.ts, v: r.value });
+        while (line[0].t < r.ts - TRACE_MS) line.shift();
+      }
       timer ??= setTimeout(() => {
         const batch = queue;
         queue = {};
@@ -125,8 +164,6 @@ const App: React.FC = () => {
     setSession(s);
     try {
       await s.start();
-      const guess = bestLexusIsGuess(s.summary.vin);
-      if (guess) setVariant((v) => v ?? guess);
       s.pollEverything();
       s.startPolling();
       setOpened(true);
@@ -173,24 +210,38 @@ const App: React.FC = () => {
     const engineHasCodes = list.some((r) => /^(7E0|F:)/.test(r.module.id) && r.codes.length);
     setFreezeFrame(engineHasCodes ? await s.readFreezeFrame().catch(() => null) : null);
   };
+  const startSprint = (on: boolean) => {
+    const t = on ? new SprintTimer() : null;
+    sprintRef.current = t;
+    setSprint(t);
+    session?.setFocus(on ? [0x0d] : null);
+  };
+  const remember = (list: ModuleReport[]) => {
+    const { history, notes: found } = recordScan(loadHistory(), list);
+    saveHistory(history);
+    setNotes(found);
+  };
   const scan = () =>
     run('codes', async (s) => {
       setClears([]);
       setReports([]);
       const list = await s.scanModules(undefined, setProgress, (r) => setReports((cur) => [...(cur ?? []), r]));
       setReports(list);
+      remember(list);
       await engineDetails(s, list);
     });
   const deepSearch = () =>
     run('codes', async (s) => {
       const found = await s.searchAllModules(setProgress);
       setReports((cur) => [...(cur ?? []).filter((r) => !found.some((f) => f.module.id === r.module.id)), ...found]);
+      remember([...(reports ?? []), ...found]);
       setNotice(found.length ? `Found ${found.length} more module${found.length === 1 ? '' : 's'}.` : 'No other modules answered.');
     });
   const clear = (targets: ModuleReport[]) =>
     run('codes', async (s) => {
       setClears([]);
       const done = await s.clearModules(true, targets, setProgress, (c) => setClears((cur) => [...cur, c]));
+      saveHistory(recordClears(loadHistory(), targets, done));
       const next = (reports ?? []).map((r) => done.find((c) => c.module.id === r.module.id)?.after ?? r);
       setReports(next);
       await engineDetails(s, next);
@@ -226,14 +277,14 @@ const App: React.FC = () => {
   const codes = (reports ?? []).flatMap((r) => r.codes);
   const speed = readings[0x0d]?.value ?? 0;
   const rpm = readings[0x0c]?.value ?? 0;
-  const status = link.state === 'live' && !settingUp ? (job ? 'Working' : session?.adapterTouched ? 'Paused' : phaseMsg.startsWith('Adapter OK') ? 'No car' : 'Live') : link.state === 'disconnected' && !settingUp ? 'Disconnected' : 'Reconnecting';
+  const status = link.state === 'live' && !settingUp ? (job ? 'Working' : session?.adapterTouched ? 'Paused' : 'Live') : link.state === 'waiting' && !settingUp ? 'Waiting' : link.state === 'disconnected' && !settingUp ? 'Disconnected' : 'Reconnecting';
 
   const shell = (children: React.ReactNode) => (
     <div className="app-height flex flex-col overflow-hidden" style={{ background: C.bg, color: C.text, paddingTop: 'env(safe-area-inset-top)' }}>{children}</div>
   );
 
   if (!session || !opened) {
-    return shell(<ConnectScreen connecting={session ? phaseMsg || 'Connecting' : null} error={error} onConnect={(t) => void connect(t)} onCancel={() => void disconnect()} />);
+    return shell(<ConnectScreen connecting={session ? phaseMsg || 'Connecting' : null} error={error} onConnect={(t) => void connect(t)} onCancel={() => void disconnect()} autoConnect={autoConnect} />);
   }
 
   const tabs = (cls: string) => (
@@ -244,12 +295,12 @@ const App: React.FC = () => {
           onClick={() => setTab(id)}
           aria-current={tab === id ? 'page' : undefined}
           className="flex-1 md:flex-none min-h-[56px] md:min-h-[44px] md:px-4 text-[14px] font-semibold relative"
-          style={{ color: tab === id ? C.teal : C.dim }}
+          style={{ color: tab === id ? C.gold : C.dim }}
         >
           {label}
           {id === 'codes' && codes.length > 0 && <span className="ml-1 tabular-nums" style={{ color: C.red }}>{codes.length}</span>}
           {id === 'more' && recording && <span className="ml-1" style={{ color: C.red }}>rec</span>}
-          {tab === id && <span className="absolute left-1/2 -translate-x-1/2 top-0 h-[3px] w-8 rounded-b-full" style={{ background: C.teal }} />}
+          {tab === id && <span className="absolute left-1/2 -translate-x-1/2 top-0 h-[3px] w-8 rounded-b-full" style={{ background: C.gold }} />}
         </button>
       ))}
     </nav>
@@ -266,7 +317,7 @@ const App: React.FC = () => {
           </div>
         </div>
         {tabs('hidden md:flex')}
-        <div className="flex items-center gap-2 text-[13px] font-semibold shrink-0" role="status" style={{ color: status === 'Live' ? C.teal : C.amber }}>
+        <div className="flex items-center gap-2 text-[13px] font-semibold shrink-0" role="status" style={{ color: status === 'Live' ? C.good : C.amber }}>
           <span className="w-2 h-2 rounded-full" style={{ background: 'currentColor' }} />
           {status}
         </div>
@@ -274,12 +325,12 @@ const App: React.FC = () => {
 
       {link.state !== 'live' && (
         <div className="flex items-center justify-between gap-3 px-4 py-2 text-[14px]" style={{ background: '#2A2218', color: C.amber }}>
-          <span>{settingUp ? phaseMsg : link.state === 'reconnecting' ? `Lost the car. Trying again (${link.attempt}).` : 'Disconnected. The values shown are old.'}</span>
+          <span>{settingUp ? phaseMsg : link.state === 'waiting' ? 'Adapter connected. Turn the ignition ON and the app carries on by itself.' : link.state === 'reconnecting' ? `Lost the car. Trying again (${link.attempt}).` : 'Disconnected. The values shown are old.'}</span>
           <Btn onClick={() => session.reconnectNow()} disabled={settingUp}>Reconnect</Btn>
         </div>
       )}
       {(error || notice) && (
-        <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-[14px]" style={{ background: error ? '#2A1A1F' : '#122520', color: error ? '#FFA3A3' : C.teal }}>
+        <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-[14px]" style={{ background: error ? '#2A1A1F' : '#13271F', color: error ? '#FFA3A3' : C.good }}>
           <span className="leading-snug">{error ?? notice}</span>
           <Btn tone="ghost" onClick={() => { setError(null); setNotice(null); }}>Close</Btn>
         </div>
@@ -296,6 +347,11 @@ const App: React.FC = () => {
             supported={session.summary.supported}
             health={health}
             pins={setup.pins}
+            traces={traces.current}
+            trip={trip.current.totals()}
+            onResetTrip={() => (trip.current = new TripMeter())}
+            sprint={sprint}
+            onSprint={startSprint}
             onOpenData={() => setTab('data')}
           />
         )}
@@ -303,6 +359,7 @@ const App: React.FC = () => {
           <CodesPanel
             reports={reports}
             clears={clears}
+            notes={notes}
             busy={job === 'codes'}
             progress={progress}
             disabled={linkDown || !!job}
@@ -352,7 +409,7 @@ const App: React.FC = () => {
                 <Card>
                   <ul className="grid gap-2 text-[14px]">
                     {selfTest.checks.map((c) => (
-                      <li key={c.name} style={{ color: C.soft }}><b style={{ color: c.ok ? C.teal : C.amber }}>{c.ok ? 'OK' : 'Problem'}</b> {c.name}: {c.detail}</li>
+                      <li key={c.name} style={{ color: C.soft }}><b style={{ color: c.ok ? C.good : C.amber }}>{c.ok ? 'OK' : 'Problem'}</b> {c.name}: {c.detail}</li>
                     ))}
                   </ul>
                 </Card>

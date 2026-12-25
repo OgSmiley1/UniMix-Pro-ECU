@@ -92,7 +92,7 @@ class BluetoothSppBridge(
         closeSocket()
         thread(start = true, name = "AutiQ-SPP-connect") {
             val failure = try {
-                val s = openSocket(address)
+                val s = openSocket(address, mine)
                 val current = synchronized(this) {
                     if (generation.get() == mine) {
                         socket = s
@@ -117,11 +117,11 @@ class BluetoothSppBridge(
     }
 
     /**
-     * Try the standard SPP service first. Bargain adapters often need the
-     * well-known workaround of opening RFCOMM channel 1 directly.
+     * Try the standard SPP service first, then the same without encryption,
+     * then RFCOMM channel 1 directly: bargain adapters often accept only one.
      */
     @SuppressLint("MissingPermission")
-    private fun openSocket(address: String): BluetoothSocket {
+    private fun openSocket(address: String, mine: Int): BluetoothSocket {
         val a = adapter ?: throw IOException("This phone has no Bluetooth")
         if (!a.isEnabled) throw IOException("Bluetooth is turned off")
         val device: BluetoothDevice = a.getRemoteDevice(address)
@@ -130,23 +130,34 @@ class BluetoothSppBridge(
         } catch (_: SecurityException) {
             // Only needed when a scan is running; the connection can go ahead.
         }
-        val standard = device.createRfcommSocketToServiceRecord(SPP_UUID)
-        try {
-            standard.connect()
-            return standard
-        } catch (first: IOException) {
-            closeQuietly(standard)
-            val fallback = device.javaClass
-                .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-                .invoke(device, 1) as BluetoothSocket
+        val ways = listOf<() -> BluetoothSocket>(
+            { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            {
+                device.javaClass
+                    .getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                    .invoke(device, 1) as BluetoothSocket
+            },
+        )
+        var first: String? = null
+        for ((i, open) in ways.withIndex()) {
+            if (generation.get() != mine) break
+            // Give the radio a moment to let go of the failed attempt.
+            if (i > 0) Thread.sleep(400)
+            var s: BluetoothSocket? = null
             try {
-                fallback.connect()
-                return fallback
-            } catch (second: IOException) {
-                closeQuietly(fallback)
-                throw IOException("The adapter did not accept the connection (${first.message})")
+                s = open()
+                s.connect()
+                return s
+            } catch (se: SecurityException) {
+                s?.let { closeQuietly(it) }
+                throw se
+            } catch (e: Exception) {
+                s?.let { closeQuietly(it) }
+                if (first == null) first = e.message
             }
         }
+        throw IOException("The adapter did not accept the connection (${first ?: "cancelled"})")
     }
 
     @JavascriptInterface

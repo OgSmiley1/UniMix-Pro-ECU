@@ -15,13 +15,12 @@ speak SPP, never BLE) can connect to the Lexus from inside the app.
   00001101-0000-1000-8000-00805F9B34FB`) to the web layer as
   `window.AndroidBluetoothNative`. The web app wraps it as
   `AndroidBluetoothTransport` and plugs straight into the existing
-  ELM327 session. Includes the reflection-based `createRfcommSocket(1)`
-  fallback for the stubborn clones.
+  ELM327 session. Tries the secure SPP service, then the
+  insecure one, then RFCOMM channel 1 directly, for the stubborn clones.
 - Runtime permissions handled for pre- and post-Android 12 permission
   models (`BLUETOOTH_CONNECT` / `BLUETOOTH_SCAN` with the
   `neverForLocation` flag on 31+).
-- Oscilloscope Atelier themed splash: ink `#0A1417`, signal teal
-  `#65D6C2`, original waveform "A" adaptive icon.
+- Splash and icon: ink `#080C14`, champagne `#E8C89A`, original waveform "A" adaptive icon.
 
 ## Building
 

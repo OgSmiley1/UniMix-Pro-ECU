@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { WebBluetoothTransport } from '../../lib/transport/web-bluetooth';
 import { WebSerialTransport } from '../../lib/transport/web-serial';
 import { DemoTransport } from '../../lib/transport/demo';
@@ -6,13 +6,14 @@ import { AndroidBluetoothTransport, PairedDevice } from '../../lib/transport/and
 import { Elm327 } from '../../lib/obd/elm327';
 import { autoFindAdapter, rankCandidates } from '../../lib/obd/selftest';
 import type { Transport } from '../../lib/transport/types';
+import { loadLastAdapter } from '../../lib/storage/adapter';
 import { BrandMark } from './Brand';
 import { Btn, C, Card } from './ui';
 
 /** The simulated adapter exists for development only, never in a release build. */
 const SHOW_DEMO = import.meta.env.DEV;
 
-export const ConnectScreen: React.FC<{ connecting: string | null; error: string | null; onConnect: (t: Transport) => void; onCancel: () => void }> = ({ connecting, error, onConnect, onCancel }) => {
+export const ConnectScreen: React.FC<{ connecting: string | null; error: string | null; onConnect: (t: Transport) => void; onCancel: () => void; autoConnect: boolean }> = ({ connecting, error, onConnect, onCancel, autoConnect }) => {
   const android = AndroidBluetoothTransport.available();
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
   const [finding, setFinding] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export const ConnectScreen: React.FC<{ connecting: string | null; error: string 
         const elm = new Elm327(t);
         try {
           await t.connect();
-          await elm.open();
+          await elm.open(true);
           return elm.adapterId;
         } finally {
           await elm.close();
@@ -52,6 +53,18 @@ export const ConnectScreen: React.FC<{ connecting: string | null; error: string 
     setProblem('No paired device answered like an OBD adapter. Is it plugged in, and is the ignition ON?');
     setDevices(list);
   };
+  const last = android ? loadLastAdapter() : null;
+  const reconnect = async () => {
+    const list = await paired();
+    const d = list?.find((x) => x.address === last?.address);
+    if (d) onConnect(new AndroidBluetoothTransport(d));
+    else if (list?.length) setProblem(`${last?.name || 'The last adapter'} is no longer paired with this phone.`);
+  };
+  useEffect(() => {
+    if (autoConnect && last) void reconnect();
+    // Only once, when the app opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const waiting = connecting ?? finding;
 
   return (
@@ -71,7 +84,8 @@ export const ConnectScreen: React.FC<{ connecting: string | null; error: string 
           <div className="grid gap-3">
             {android ? (
               <>
-                <Btn tone="main" className="min-h-[56px] text-[17px]" onClick={() => void find()}>Find my adapter</Btn>
+                {last && <Btn tone="main" className="min-h-[56px] text-[17px]" onClick={() => void reconnect()}>Connect to {last.name || 'my adapter'}</Btn>}
+                <Btn tone={last ? 'plain' : 'main'} className={last ? '' : 'min-h-[56px] text-[17px]'} onClick={() => void find()}>{last ? 'Find another adapter' : 'Find my adapter'}</Btn>
                 <Btn onClick={() => void paired().then((l) => l && setDevices(l))}>Choose from paired devices</Btn>
               </>
             ) : (

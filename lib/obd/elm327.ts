@@ -51,6 +51,8 @@ export interface ElmResponse {
 
 interface PendingCmd {
   cmd: string;
+  /** What really goes to the adapter, when it differs from `cmd`. */
+  wire?: string;
   resolve: (r: ElmResponse) => void;
   reject: (e: Error) => void;
   started: number;
@@ -62,6 +64,9 @@ interface PendingCmd {
 const NOISE = /SEARCHING\.*|BUS INIT: ?\.*(?:OK)?(?!\.*ERROR)/g;
 const ERROR_LINE =
   /^(NO DATA|UNABLE TO CONNECT|BUS INIT: ?\.*ERROR|BUS ERROR|BUS BUSY|CAN ERROR|FB ERROR|DATA ERROR|BUFFER FULL|STOPPED|LV RESET|ACT ALERT|ERR\d+|ERROR|\?)/;
+
+/** Trouble on the line rather than an answer: asking once more often works. */
+export const TRANSIENT = /^(BUS BUSY|BUS ERROR|CAN ERROR|FB ERROR|DATA ERROR|STOPPED|LV RESET)/;
 
 /** Split a reply into data lines and the adapter error, if any. */
 export function splitReply(text: string): { lines: string[]; error?: string } {
@@ -106,6 +111,10 @@ export class Elm327 {
   private resync: ReturnType<typeof setTimeout> | null = null;
   /** First payload byte on sub-addressed modules (body, gateway, tyre pressure). */
   private subAddress: number | null = null;
+  /** Build sub-addressed frames by hand, for adapters without the ATCEA command. */
+  private rawSub: string | null = null;
+  /** Adaptive timing mode and reply timeout (x 4 ms, hex) the adapter is using. */
+  private timing = { at: '1', st: '32' };
   private lastGoodProtocol: string | null = null;
   private emitter = new Emitter<{
     frame: ElmFrame;
@@ -162,7 +171,7 @@ export class Elm327 {
     if (!/CAN 11/.test(this._protocol) && this._protocol !== 'auto') {
       return { engineOnly: false, oneReply: false };
     }
-    await this.send('ATAT2').catch(() => null);
+    await this.setTiming('2', '32');
     const okFrom7E8 = (r: ElmResponse | null) =>
       !!r && !r.error && r.frames.some((f) => f.service === 0x41 && f.pid === 0x00 && (!f.ecu || f.ecu === '7E8'));
     await this.setHeader('7E0').catch(() => null);
@@ -177,7 +186,8 @@ export class Elm327 {
     return { engineOnly, oneReply };
   }
 
-  async open(): Promise<void> {
+  /** `probe`: only find out whether this is an adapter, without waiting long. */
+  async open(probe = false): Promise<void> {
     this.offData = this.transport.onData((b) => this.onData(b));
     this.offState = this.transport.onState((s) => {
       if (s === 'disconnected' || s === 'error') {
@@ -188,16 +198,57 @@ export class Elm327 {
     // Classic ELM327 initialization sequence.
     this._header = '7DF';
     this.oneReply = false;
-    await this.send('ATZ', { timeoutMs: 3000 });
-    await this.send('ATE0'); // echo off
-    await this.send('ATL0'); // linefeeds off
-    await this.send('ATS0'); // spaces off → compact hex
-    await this.send('ATH1'); // headers on so we see responder addresses
+    this.rawSub = null;
+    this.subAddress = null;
+    // A clone often misses the first command, or never answers a full reset.
+    let awake = false;
+    for (const cmd of probe ? ['ATI', 'ATZ'] : ['ATZ', 'ATWS', 'ATI']) {
+      if ((awake = await this.send(cmd, { timeoutMs: 3000 }).then(() => true, () => false))) break;
+    }
+    if (!awake) throw new Error('The adapter did not answer. Unplug it, plug it back in and try again');
+    await this.configure();
     await this.send('ATSP0'); // auto protocol
     const id = await this.send('ATI').catch(() => null);
     if (id?.text) this._adapterId = id.text;
     this._protocol = 'auto';
     await this.readVoltage();
+  }
+
+  /** The settings everything else relies on. A missed one is sent again. */
+  private async configure() {
+    this.timing = { at: '1', st: '32' };
+    // echo off, linefeeds off, spaces off, headers on (so the sender is known)
+    for (const cmd of ['ATE0', 'ATL0', 'ATS0', 'ATH1']) await this.send(cmd).catch(() => this.send(cmd));
+  }
+
+  /** Undo engine-only requests, which would hide every other protocol. */
+  private async resetAddressing() {
+    if (this._header === '7DF' && !this.oneReply) return;
+    this.oneReply = false;
+    await this.send('ATD').catch(() => null);
+    await this.configure();
+    this._header = '7DF';
+  }
+
+  private async setTiming(at: string, st: string) {
+    if (at !== this.timing.at) await this.send(`ATAT${at}`).catch(() => null);
+    if (st !== this.timing.st) await this.send(`ATST${st}`).catch(() => null);
+    this.timing = { at, st };
+  }
+
+  /**
+   * Run `fn` with another reply timeout, then put the old one back. Adaptive
+   * timing ("1", "2") learns from the quick engine computer and can cut off
+   * slower modules; "0" always waits the full time.
+   */
+  async withTiming<T>(at: '0' | '1' | '2', st: string, fn: () => Promise<T>): Promise<T> {
+    const old = this.timing;
+    await this.setTiming(at, st);
+    try {
+      return await fn();
+    } finally {
+      await this.setTiming(old.at, old.st);
+    }
   }
 
   /** Voltage at the OBD plug, measured by the adapter itself (works on every car). */
@@ -215,31 +266,55 @@ export class Elm327 {
    * protocol by hand, because clone adapters often give up too early.
    */
   async negotiate(onTry?: (name: string) => void, only?: Protocol): Promise<boolean> {
-    const answers = async (timeoutMs: number) => {
-      const r = await this.send('0100', { timeoutMs }).catch(() => null);
-      return !!r && !r.error && r.frames.some((f) => f.service === 0x41);
-    };
-    const fixed = only && only !== 'auto' ? Object.keys(PROTOCOL_BY_NUMBER).find((d) => PROTOCOL_BY_NUMBER[d] === only) : undefined;
+    await this.resetAddressing();
+    const fixed = this.digitOf(only);
     const attempts = fixed ? [fixed] : [
       ...(this.lastGoodProtocol ? [this.lastGoodProtocol] : []),
       '0',
       ...['6', '8', '7', '9', '3', '5', '4', '2', '1'].filter((d) => d !== this.lastGoodProtocol),
     ];
     for (const digit of attempts) {
-      const name = PROTOCOL_BY_NUMBER[digit];
-      onTry?.(name);
-      const r = await this.send(`ATSP${digit}`).catch(() => null);
-      if (!r || r.error) continue;
-      this._protocol = name;
-      if (!(await answers(digit === '0' ? 20000 : 8000))) continue;
-      if (digit === '0') await this.refreshProtocol();
-      this.lastGoodProtocol = Object.entries(PROTOCOL_BY_NUMBER).find(([d, v]) => d !== '0' && v === this._protocol)?.[0] ?? null;
-      this.emitter.emit('protocol', this._protocol);
-      return true;
+      onTry?.(PROTOCOL_BY_NUMBER[digit]);
+      if (await this.tryProtocol(digit)) return true;
     }
     await this.send('ATSP0').catch(() => null);
     this._protocol = 'unknown';
     return false;
+  }
+
+  private digitOf(p?: Protocol | string): string | undefined {
+    return Object.keys(PROTOCOL_BY_NUMBER).find((d) => d !== '0' && PROTOCOL_BY_NUMBER[d] === p);
+  }
+
+  /** The protocol that worked last time, tried before anything else. */
+  hintProtocol(p?: string) {
+    this.lastGoodProtocol ??= this.digitOf(p) ?? null;
+  }
+
+  private async tryProtocol(digit: string): Promise<boolean> {
+    const set = await this.send(`ATSP${digit}`).catch(() => null);
+    if (!set || set.error) return false;
+    this._protocol = PROTOCOL_BY_NUMBER[digit];
+    const ask = () => this.send('0100', { timeoutMs: digit === '0' ? 20000 : 8000 }).catch(() => null);
+    let r = await ask();
+    if (r?.error && TRANSIENT.test(r.error)) r = await ask();
+    if (!r || r.error || !r.frames.some((f) => f.service === 0x41)) return false;
+    if (digit === '0') await this.refreshProtocol();
+    this.lastGoodProtocol = this.digitOf(this._protocol) ?? null;
+    this.emitter.emit('protocol', this._protocol);
+    return true;
+  }
+
+  /** Is the adapter still there, whatever the car does? */
+  async alive(): Promise<boolean> {
+    return this.send('ATI').then(() => true, () => false);
+  }
+
+  /** One quick question to a car that was silent: is the ignition on now? */
+  async knock(only?: Protocol): Promise<'car' | 'silent' | 'dead'> {
+    if (!(await this.alive())) return 'dead';
+    await this.resetAddressing();
+    return (await this.tryProtocol(this.digitOf(only) ?? this.lastGoodProtocol ?? '0')) ? 'car' : 'silent';
   }
 
   /**
@@ -262,18 +337,24 @@ export class Elm327 {
         }
       }
       if (t.sub) {
-        if (!(await ok(`ATCEA${t.sub}`))) throw new Error('This adapter cannot reach sub-addressed modules');
+        if (!(await ok(`ATCEA${t.sub}`))) {
+          // Older clones lack this command: switch formatting off and write the whole frame ourselves.
+          if (!(await ok('ATCAF0'))) throw new Error('This adapter cannot reach sub-addressed modules');
+          this.rawSub = t.sub.toUpperCase();
+        }
         await ok(`ATTA${t.sub}`);
         await ok(`ATFCSH${t.tx}`);
         await ok(`ATFCSD${t.sub}300000`);
         await ok('ATFCSM1');
         this.subAddress = parseInt(t.sub, 16);
       }
-      return await fn();
+      return await (obdRange ? fn() : this.withTiming('0', '32', fn));
     } finally {
       this.subAddress = null;
       if (t.sub) {
-        await ok('ATCEA');
+        if (this.rawSub) await ok('ATCAF1');
+        else await ok('ATCEA');
+        this.rawSub = null;
         await ok('ATTAF1');
         await ok('ATFCSM0');
       }
@@ -310,8 +391,15 @@ export class Elm327 {
   /** Low-level: send a raw AT or OBD command string and wait for the response. */
   send(cmd: string, opts: { timeoutMs?: number } = {}): Promise<ElmResponse> {
     return new Promise((resolve, reject) => {
+      let wire: string | undefined;
+      if (this.rawSub && /^([0-9A-F]{2})+$/i.test(cmd)) {
+        const n = cmd.length / 2;
+        if (n > 6) return reject(new Error('This request is too long for this adapter'));
+        wire = `${this.rawSub}0${n}${cmd}`.padEnd(16, '0');
+      }
       const p: PendingCmd = {
         cmd,
+        wire,
         resolve,
         reject,
         started: 0,
@@ -327,7 +415,8 @@ export class Elm327 {
     const h = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
     const suffix = this.oneReply && mode === 0x01 && pid !== undefined ? '1' : '';
     const cmd = pid === undefined ? h(mode) : `${h(mode)}${h(pid)}${suffix}`;
-    return this.send(cmd);
+    const r = await this.send(cmd);
+    return r.error && TRANSIENT.test(r.error) ? this.send(cmd) : r;
   }
 
   /** Set the request header (ATSH) so we address a specific ECU. */
@@ -341,8 +430,9 @@ export class Elm327 {
     if (this.pending || this.resync || this.queue.length === 0) return;
     const p = (this.pending = this.queue.shift()!);
     p.started = Date.now();
-    const line = p.cmd.endsWith('\r') ? p.cmd : p.cmd + '\r';
-    this.emitter.emit('log', { dir: 'tx', text: p.cmd, at: p.started });
+    const text = p.wire ?? p.cmd;
+    const line = text.endsWith('\r') ? text : text + '\r';
+    this.emitter.emit('log', { dir: 'tx', text, at: p.started });
     this.transport
       .write(asciiEncode(line))
       .catch((e) => this.fail(p, e?.message || 'write failed'));

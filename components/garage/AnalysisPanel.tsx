@@ -111,7 +111,7 @@ function analyze(readings: Record<number, ReadingSample>, dtcs: Dtc[]): Finding[
   return findings;
 }
 
-const COLOR = { urgent: C.red, watch: C.amber, info: C.teal };
+const COLOR = { urgent: C.red, watch: C.amber, info: C.good };
 
 export const AnalysisPanel: React.FC<Props> = ({ readings, dtcs }) => {
   const findings = useMemo(() => analyze(readings, dtcs), [readings, dtcs]);

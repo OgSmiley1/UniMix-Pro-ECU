@@ -103,7 +103,7 @@ describe('disconnect detection and reconnect', () => {
     await s.stop();
   });
 
-  it('treats rounds with no answers as a lost link', async () => {
+  it('keeps the adapter and waits when only the car goes silent', async () => {
     let dead = false;
     const base = lexusIs300();
     const t = new FakeElm((cmd, f) => (dead && /^01/.test(cmd) ? 'NO DATA' : base(cmd, f)));
@@ -116,7 +116,8 @@ describe('disconnect detection and reconnect', () => {
     await s.pollOnce();
     expect(s.link.state).toBe('live');
     await s.pollOnce();
-    expect(s.link.state).toBe('reconnecting');
+    expect(s.link.state).toBe('waiting');
+    expect(t.connects).toBe(1);
     await s.stop();
     expect(s.link.state).toBe('disconnected');
   });

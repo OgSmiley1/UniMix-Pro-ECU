@@ -1,7 +1,7 @@
 {
   "name": "autiq-garage",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4"
   },

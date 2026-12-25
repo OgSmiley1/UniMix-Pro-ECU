@@ -10,6 +10,10 @@ interface and security keys that a generic ELM327 does not have.
 
 ## What it does
 
+- **Connection**: goes back to the last adapter and protocol by itself. With the
+  ignition off it keeps the adapter and waits for the car. Slow modules get the
+  full reply time, and older clones without extended addressing can still ask
+  the body modules.
 - **Protocol**: automatic search first, then every protocol by hand (CAN,
   KWP2000, ISO 9141-2, J1850). A fixed protocol can be chosen in More.
 - **Codes**: engine and gearbox through the standard services 03, 07 and 0A.
@@ -21,6 +25,10 @@ interface and security keys that a generic ELM327 does not have.
   "clear all" unless ticked. Clearing is blocked while the car moves.
 - **Live**: speed, rpm, airflow, outside, intake and cabin temperature,
   coolant, battery, fuel trims, timing, and anything the user pins.
+- **Trip and timer**: distance, fuel use estimated from airflow, 0 to 100 km/h
+  with its margin, and a two-minute graph for each reading.
+- **Code history**: marks codes as new, seen before, or back after a clear.
+  Kept on the phone.
 - **Data**: every reading the car lists, plus 60 Toyota readings. Any reading
   can be renamed or given another formula, and new ones can be added with a
   request, a module address and a formula such as `(A*256+B)/100`.
@@ -68,6 +76,7 @@ Classic plus saving and sharing files.
   [OBDb/Lexus-IS](https://github.com/OBDb/Lexus-IS), CC BY-SA 4.0. That file
   stays under the same licence. OBDb asks people shipping a product with this
   data to contact them first.
+- Typeface: [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License 1.1.
 - Module addresses come from [commaai/opendbc](https://github.com/commaai/opendbc), MIT.
 
 ## Other code in this repo

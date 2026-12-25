@@ -1,16 +1,16 @@
 import React, { useEffect } from 'react';
 
 export const C = {
-  bg: '#07100F', card: '#0F1A1E', raised: '#16262B', line: 'rgba(140,190,190,0.12)',
-  text: '#E7F8F4', soft: '#A9C0C6', dim: '#7F99A1', teal: '#65D6C2', amber: '#F2B64A', red: '#F47C7C',
+  bg: '#080C14', card: '#101826', raised: '#1A2538', line: 'rgba(160,185,230,0.13)', well: '#060910',
+  text: '#F3F1EA', soft: '#B4BECF', dim: '#8290A8', gold: '#E8C89A', good: '#7FD6A8', amber: '#F5B14C', red: '#FF7D74',
 };
 
 type Tone = 'main' | 'plain' | 'danger' | 'ghost';
 const TONES: Record<Tone, React.CSSProperties> = {
-  main: { background: C.teal, color: '#07211D' },
+  main: { background: C.gold, color: '#231A0C' },
   plain: { background: C.raised, color: C.text, border: `1px solid ${C.line}` },
   danger: { background: '#33191C', color: '#FFA3A3', border: '1px solid rgba(244,124,124,0.35)' },
-  ghost: { background: 'transparent', color: C.teal },
+  ghost: { background: 'transparent', color: C.gold },
 };
 
 export const Btn: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: Tone }> = ({ tone = 'plain', className = '', style, ...p }) => (
@@ -43,7 +43,7 @@ export const Progress: React.FC<{ done: number; total: number; label: string }> 
       <span className="tabular-nums">{done} / {total}</span>
     </div>
     <div className="mt-2 h-1.5 rounded-full overflow-hidden" style={{ background: C.raised }}>
-      <div className="h-full rounded-full" style={{ width: `${(done / Math.max(1, total)) * 100}%`, background: C.teal, transition: 'width 200ms' }} />
+      <div className="h-full rounded-full" style={{ width: `${(done / Math.max(1, total)) * 100}%`, background: C.gold, transition: 'width 200ms' }} />
     </div>
   </div>
 );
@@ -63,7 +63,7 @@ export const Sheet: React.FC<{ title: string; onClose: () => void; children: Rea
         aria-label={title}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl md:rounded-3xl p-5 grid gap-4"
-        style={{ background: '#122025', border: `1px solid ${C.line}` }}
+        style={{ background: '#131D2E', border: `1px solid ${C.line}` }}
       >
         <h3 className="text-[18px] font-bold" style={{ color: C.text }}>{title}</h3>
         {children}
@@ -80,7 +80,7 @@ export const Field: React.FC<React.InputHTMLAttributes<HTMLInputElement> & { lab
       autoCapitalize="off"
       autoCorrect="off"
       spellCheck={false}
-      className="min-h-[44px] w-full rounded-xl px-3 text-[16px] outline-none focus:ring-2 focus:ring-[#65D6C2]"
+      className="min-h-[44px] w-full rounded-xl px-3 text-[16px] outline-none focus:ring-2 focus:ring-[#E8C89A]"
       style={{ background: C.bg, color: C.text, border: `1px solid ${C.line}` }}
     />
     {hint && <span className="text-[12px]" style={{ color: C.dim }}>{hint}</span>}

@@ -8,7 +8,7 @@ import { FakeElm, lexusIs300, withModules } from './helpers/fake-elm';
 
 const start = async (modules: Parameters<typeof withModules>[1]) => {
   const t = new FakeElm(withModules(lexusIs300(), modules));
-  const s = new ObdSession(t, { settleMs: 0 });
+  const s = new ObdSession(t, { settleMs: 0, extrasGapMs: 0 });
   await s.start();
   return { t, s };
 };

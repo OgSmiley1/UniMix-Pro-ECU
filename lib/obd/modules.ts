@@ -1,4 +1,4 @@
-import { CanTarget, Elm327, ElmFrame, ElmResponse, isCanProtocol } from './elm327';
+import { CanTarget, Elm327, ElmFrame, ElmResponse, TRANSIENT, isCanProtocol } from './elm327';
 import { Dtc, DtcKind, dtcsFromResponse, dtcsFromEnhanced } from './dtc';
 import { explainNegative } from './negative';
 
@@ -98,21 +98,20 @@ async function ask(elm: Elm327, cmd: string, log: ModuleReport['exchange'], repe
     log.push({ sent: cmd, reply: r.text });
     return r;
   };
-  const r = await go();
+  let r = await go();
+  // Line noise is worth one more try, but never for a request that changes the car.
+  if (repeatable && r.error && TRANSIENT.test(r.error)) r = await go();
+  // "Busy, ask again" means nothing was done yet, so repeating is safe for any request.
+  for (let i = 0; i < 3 && negative(r)?.data[1] === 0x21; i++) {
+    await new Promise((done) => setTimeout(done, 300));
+    r = await go();
+  }
   return pendingOnly(r) && repeatable ? patiently(elm, go) : r;
 }
 
 /** Let the adapter listen for its full second instead of cutting slow modules off. */
 async function patiently<T>(elm: Elm327, fn: () => Promise<T>): Promise<T> {
-  const quick = elm.fastPath ? 'ATAT2' : 'ATAT1';
-  await elm.send('ATAT0').catch(() => null);
-  await elm.send('ATSTFF').catch(() => null);
-  try {
-    return await fn();
-  } finally {
-    await elm.send('ATST32').catch(() => null);
-    await elm.send(quick).catch(() => null);
-  }
+  return elm.withTiming('0', 'FF', fn);
 }
 
 function sameModule(f: ElmFrame, m: CanTarget): boolean {
@@ -258,13 +257,16 @@ export async function discoverModules(
     onProgress?.({ done: i, total: ids.length, label: `Address ${tx}` });
     const m = mod(tx, `Unknown module ${tx}`, { discovered: true, safety: true });
     const there = await elm
-      .withTarget(m, async () => {
-        for (const cmd of ['3E', '3E00']) {
-          const r = await elm.send(cmd, { timeoutMs: 1500 }).catch(() => null);
-          if (r?.frames.length) return true;
-        }
-        return false;
-      })
+      .withTarget(m, () =>
+        // 100 ms per knock: over a hundred addresses have to be tried.
+        elm.withTiming('0', '19', async () => {
+          for (const cmd of ['3E', '3E00']) {
+            const r = await elm.send(cmd, { timeoutMs: 1500 }).catch(() => null);
+            if (r?.frames.length) return true;
+          }
+          return false;
+        }),
+      )
       .catch(() => false);
     if (there) found.push(m);
   }
@@ -293,7 +295,11 @@ export async function clearModule(elm: Elm327, before: ModuleReport, settleMs = 
   let refusal: number | undefined;
   const group = async (forms: string[]) => {
     for (const form of forms) {
-      const r = await ask(elm, form, exchange, false);
+      let r = await ask(elm, form, exchange, false);
+      // "Not in this session": open the module's diagnostic session, which ends by itself, and ask again.
+      if ([0x7e, 0x7f].includes(negative(r)?.data[1] ?? 0) && positive(await ask(elm, '1003', exchange, false), 0x10)) {
+        r = await ask(elm, form, exchange, false);
+      }
       // "Still working" means it took the request: do not send another.
       if (positive(r, parseInt(form.slice(0, 2), 16)) || pendingOnly(r)) {
         accepted = true;

@@ -56,7 +56,8 @@ export type SessionPhase =
  * - reconnecting: the link dropped; retrying with exponential backoff.
  * - disconnected: retries exhausted (or never connected). Values are stale.
  */
-export type LinkState = 'live' | 'reconnecting' | 'disconnected';
+/** 'waiting': the adapter is connected but the car is silent, usually ignition off. */
+export type LinkState = 'live' | 'waiting' | 'reconnecting' | 'disconnected';
 
 export interface LinkStatus {
   state: LinkState;
@@ -100,6 +101,12 @@ export interface SessionOptions {
   deadRounds?: number;
   /** Slow-tier PIDs added to each round. */
   slowPerRound?: number;
+  /** Least time between visits to other modules, so the main gauges stay quick. */
+  extrasGapMs?: number;
+  /** How often a silent car is asked whether the ignition is on. */
+  knockMs?: number;
+  /** Protocol that worked last time, tried first. */
+  hint?: string;
   /** Pause between a clear and the read that checks it. */
   settleMs?: number;
   /** Delay before re-arming the loop after a round (0 = as fast as the adapter answers). */
@@ -125,6 +132,8 @@ export class ObdSession {
   private extras: ExtrasPoller | null = null;
   private edits = new Map<number, ReadingEdit & { fn: Formula }>();
   private round = 0;
+  private extrasAt = 0;
+  private focus: number[] | null = null;
   private bus: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private protocolChoice: Protocol = 'auto';
@@ -132,6 +141,7 @@ export class ObdSession {
   readonly log: LogLine[] = [];
   private emptyRounds = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private knockTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private wantPolling = false;
   private readonly opts: Required<SessionOptions>;
@@ -154,13 +164,17 @@ export class ObdSession {
   ) {
     this.opts = {
       backoffMs: options.backoffMs ?? [1000, 2000, 4000, 8000, 16000, 30000],
-      maxAttempts: options.maxAttempts ?? 10,
+      maxAttempts: options.maxAttempts ?? 30,
       deadRounds: options.deadRounds ?? 3,
       slowPerRound: options.slowPerRound ?? 2,
       roundGapMs: options.roundGapMs ?? 0,
       settleMs: options.settleMs ?? 1000,
+      extrasGapMs: options.extrasGapMs ?? 1500,
+      knockMs: options.knockMs ?? 3000,
+      hint: options.hint ?? '',
     };
     this.elm = new Elm327(transport);
+    this.elm.hintProtocol(this.opts.hint);
     this.elm.onLog((l) => {
       this.log.push(l);
       if (this.log.length > 4000) this.log.splice(0, 1000);
@@ -202,8 +216,7 @@ export class ObdSession {
     this.stopped = false;
     this.setPhase('connecting', 'Opening adapter link');
     await this.transport.connect();
-    await this.initialize(true);
-    this.setLink({ state: 'live', attempt: 0 });
+    this.setLinkFound(await this.initialize(true));
   }
 
   /** Wait for the adapter to be free, then hold it for the whole job. */
@@ -217,13 +230,42 @@ export class ObdSession {
     return run;
   }
 
-  private async initialize(first: boolean): Promise<void> {
+  private setLinkFound(found: boolean) {
+    if (this.stopped) return;
+    if (found) this.setLink({ state: 'live', attempt: 0 });
+    else this.waitForCar();
+  }
+
+  /** Keep the adapter link and ask now and then, so turning the key is all it takes. */
+  private waitForCar() {
+    this.emptyRounds = 0;
+    this.setLink({ state: 'waiting', attempt: 0, reason: 'The car is not answering' });
+    const since = Date.now();
+    const next = () => {
+      // Ask less often after two minutes: a parked car should be left to sleep.
+      const ms = Date.now() - since < 120_000 ? this.opts.knockMs : this.opts.knockMs * 10;
+      this.knockTimer = setTimeout(() => void this.exclusive(ask).then((again) => again && next(), () => undefined), ms);
+    };
+    const ask = async (): Promise<boolean> => {
+      if (this.stopped || this._link.state !== 'waiting') return false;
+      const who = await this.elm.knock(this.protocolChoice);
+      if (this.stopped || this._link.state !== 'waiting') return false;
+      if (who === 'dead') this.handleLost('The adapter stopped answering');
+      if (who !== 'car' || !(await this.identify(false))) return who !== 'dead';
+      this.extras?.retry();
+      this.setLinkFound(true);
+      return false;
+    };
+    if (this.knockTimer) clearTimeout(this.knockTimer);
+    next();
+  }
+
+  private async initialize(first: boolean): Promise<boolean> {
     this.setPhase('initializing', 'Starting the adapter');
     await this.elm.open();
     this._summary.adapterLabel = this.elm.adapterId;
     this._summary.voltage = this.elm.voltage;
-    const found = await this.identify(first);
-    if (!found && !first) throw new Error('The car did not answer');
+    return this.identify(first);
   }
 
   /** Find the protocol, then learn who the car is and what it can report. */
@@ -258,7 +300,9 @@ export class ObdSession {
     this.protocolChoice = choice;
     return this.exclusive(async () => {
       this._summary.supported = [];
-      return this.identify(true);
+      const found = await this.identify(true);
+      if (this._link.state === 'live' || this._link.state === 'waiting') this.setLinkFound(found);
+      return found;
     });
   }
   get protocolMode(): Protocol {
@@ -271,6 +315,7 @@ export class ObdSession {
     this.stopPolling();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
+    if (this.knockTimer) clearTimeout(this.knockTimer);
     try {
       await this.elm.close();
     } catch {}
@@ -338,6 +383,11 @@ export class ObdSession {
     this.edits = new Map(Object.entries(edits).map(([k, e]) => [Number(k), { ...e, fn: compileFormula(e.formula) }]));
   }
 
+  /** Read only these, as fast as possible (for timing), or null for everything. */
+  setFocus(pids: number[] | null) {
+    this.focus = pids;
+  }
+
   private publish(s: ReadingSample): ReadingSample {
     const e = this.edits.get(s.pid);
     if (e && s.bytes) {
@@ -361,11 +411,11 @@ export class ObdSession {
   private async pollRound(): Promise<ReadingSample[]> {
     const fast = this.polling.filter((p) => FAST_TIER.has(p));
     const slow = this.polling.filter((p) => !FAST_TIER.has(p));
-    const batch = [...fast];
-    for (let k = 0; k < Math.min(this.opts.slowPerRound, slow.length); k++) {
+    const batch = this.focus ? [...this.focus] : [...fast];
+    for (let k = 0; !this.focus && k < Math.min(this.opts.slowPerRound, slow.length); k++) {
       batch.push(slow[(this.slowCursor + k) % slow.length]);
     }
-    if (slow.length) this.slowCursor = (this.slowCursor + this.opts.slowPerRound) % slow.length;
+    if (slow.length && !this.focus) this.slowCursor = (this.slowCursor + this.opts.slowPerRound) % slow.length;
 
     const samples: ReadingSample[] = [];
     let answered = 0;
@@ -382,14 +432,16 @@ export class ObdSession {
       }
     }
     const free = () => this._link.state === 'live' && !this.stopped && this.waiting === 0;
-    if (this.extras && free()) {
+    if (this.extras && !this.focus && free() && Date.now() - this.extrasAt >= this.opts.extrasGapMs) {
       for (const s of await this.extras.next(this.elm)) {
         answered++;
         samples.push(this.publish(s));
       }
+      // Counted from the end of the visit, however slow the module was.
+      this.extrasAt = Date.now();
     }
     // Battery voltage at the plug comes from the adapter, so every car has it.
-    if (this.round++ % 8 === 0 && free() && !this._summary.supported.includes(0x42)) {
+    if (this.round++ % 8 === 0 && !this.focus && free() && !this._summary.supported.includes(0x42)) {
       const v = await this.elm.readVoltage();
       if (v !== null) {
         this._summary.voltage = v;
@@ -400,7 +452,11 @@ export class ObdSession {
     // Rounds where nothing answered (adapter unplugged, ignition off, BT stalled).
     if (attempted > 0 && answered === 0) {
       this.emptyRounds++;
-      if (this.emptyRounds >= this.opts.deadRounds) this.handleLost('No answers from the car');
+      if (this.emptyRounds >= this.opts.deadRounds) {
+        // Ignition off or Bluetooth stuck? Only the second needs a new connection.
+        if (await this.elm.alive()) this.waitForCar();
+        else this.handleLost('No answers from the adapter');
+      }
     } else {
       this.emptyRounds = 0;
     }
@@ -427,7 +483,7 @@ export class ObdSession {
   // ----- disconnect detection & reconnect -----
 
   private handleLost(reason: string) {
-    if (this.stopped || this._link.state !== 'live') return;
+    if (this.stopped || (this._link.state !== 'live' && this._link.state !== 'waiting')) return;
     this.emptyRounds = 0;
     this.emitter.emit('warning', `${reason}. Reconnecting…`);
     this.scheduleReconnect(1, reason);
@@ -457,8 +513,7 @@ export class ObdSession {
         await this.transport.disconnect();
       } catch {}
       await this.transport.connect();
-      await this.initialize(false);
-      this.setLink({ state: 'live', attempt: 0 });
+      this.setLinkFound(await this.initialize(false));
       this.emptyRounds = 0;
       if (this.wantPolling) this.startPolling();
       return true;
@@ -539,7 +594,7 @@ export class ObdSession {
   async restoreAdapter(): Promise<void> {
     await this.exclusive(async () => {
       await this.elm.close();
-      await this.initialize(true);
+      this.setLinkFound(await this.initialize(true));
       this.adapterTouched = false;
     });
   }

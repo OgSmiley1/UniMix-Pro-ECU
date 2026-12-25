@@ -122,8 +122,8 @@ export const ConsolePanel: React.FC<Props> = ({ session, setup, onSetup, disable
         <h3 className="text-[15px] font-bold" style={{ color: C.text }}>Adapter traffic</h3>
         <Btn tone="ghost" onClick={onShareLog}>Share log</Btn>
       </div>
-      <div ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }} className="rounded-2xl p-3 font-mono text-[12px] leading-relaxed overflow-y-auto h-[300px] break-all" style={{ background: '#050B0B', border: `1px solid ${C.line}` }}>
-        {session.log.slice(-250).map((l, i) => <div key={i} style={{ color: l.dir === 'tx' ? C.teal : C.soft }}>{l.dir === 'tx' ? '> ' : ''}{l.text.replace(/\n/g, ' | ')}</div>)}
+      <div ref={box} onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }} className="rounded-2xl p-3 font-mono text-[12px] leading-relaxed overflow-y-auto h-[300px] break-all" style={{ background: C.well, border: `1px solid ${C.line}` }}>
+        {session.log.slice(-250).map((l, i) => <div key={i} style={{ color: l.dir === 'tx' ? C.gold : C.soft }}>{l.dir === 'tx' ? '> ' : ''}{l.text.replace(/\n/g, ' | ')}</div>)}
       </div>
       {asking && (
         <Sheet title={kind === 'adapter' ? 'Change the adapter?' : 'Send this to the car?'} onClose={() => setAsking(false)}>

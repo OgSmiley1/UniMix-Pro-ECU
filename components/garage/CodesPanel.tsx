@@ -2,12 +2,15 @@ import React, { useState } from 'react';
 import type { ClearReport, ModuleReport, ScanProgress } from '../../lib/obd/modules';
 import type { FreezeFrame, Readiness } from '../../lib/obd/modes';
 import { describeDtc } from '../../lib/obd/dtc';
+import { CodeNote, noteKey } from '../../lib/storage/history';
+import { LEXUS_MODULES } from '../../lib/obd/modules';
 import { Btn, C, Card, Heading, Progress, Raw, Sheet } from './ui';
 import { show } from './Dashboard';
 
 interface Props {
   reports: ModuleReport[] | null;
   clears: ClearReport[];
+  notes: Record<string, CodeNote>;
   busy: boolean;
   progress: ScanProgress | null;
   disabled: boolean;
@@ -29,15 +32,17 @@ const KIND = {
   permanent: { label: 'Permanent', color: C.soft },
 };
 const OUTCOME: Record<ClearReport['outcome'], { label: string; color: string }> = {
-  cleared: { label: 'Cleared', color: C.teal },
+  cleared: { label: 'Cleared', color: C.good },
   'came-back': { label: 'Still there', color: C.amber },
   refused: { label: 'Refused', color: C.red },
   'no-answer': { label: 'No answer', color: C.red },
   unverified: { label: 'Not checked', color: C.amber },
 };
+const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+const noteText = (n: CodeNote) => (n.kind === 'new' ? 'First time seen' : n.kind === 'back' ? `Came back after the clear on ${day(n.since)}` : `Seen since ${day(n.since)}`);
 const count = (n: number) => (n === 0 ? 'No codes' : n === 1 ? '1 code' : `${n} codes`);
 
-export const CodesPanel: React.FC<Props> = ({ reports, clears, busy, progress, disabled, moving, running, onScan, onDeepSearch, onClear, onShare, freezeFrame, readiness }) => {
+export const CodesPanel: React.FC<Props> = ({ reports, clears, notes, busy, progress, disabled, moving, running, onScan, onDeepSearch, onClear, onShare, freezeFrame, readiness }) => {
   const [asking, setAsking] = useState<ModuleReport[] | null>(null);
   const [withSafety, setWithSafety] = useState(false);
   const there = (reports ?? []).filter((r) => r.status === 'read' || r.status === 'refused');
@@ -52,7 +57,28 @@ export const CodesPanel: React.FC<Props> = ({ reports, clears, busy, progress, d
 
   return (
     <section className="p-4 grid gap-4 max-w-3xl mx-auto">
-      <Heading title="Trouble codes" note={reports ? `${count(total)} in ${there.length} module${there.length === 1 ? '' : 's'}` : 'Engine, gearbox, brakes, airbags, body, climate and more.'} />
+      {reports ? (
+        <header>
+          <h2 className="text-[34px] leading-[1.05] font-semibold tracking-tight" style={{ color: total ? C.text : C.good }}>
+            {total ? `${count(total)} in ${sorted.filter((r) => r.codes.length).length} of ${there.length} modules` : busy ? 'Reading your car' : there.length ? 'No codes found' : 'No module answered'}
+          </h2>
+          <ul className="flex flex-wrap gap-2 mt-4" aria-label="Modules checked">
+            {[...LEXUS_MODULES, ...reports.map((r) => r.module).filter((m) => !LEXUS_MODULES.some((x) => x.id === m.id))].map((m) => {
+              const r = reports.find((x) => x.module.id === m.id);
+              if (!r && !busy) return null;
+              const color = !r || r.status === 'silent' ? C.dim : r.codes.length ? C.red : r.status === 'read' ? C.good : C.amber;
+              const quiet = !r || r.status === 'silent';
+              return (
+                <li key={m.id} className="px-3 py-1.5 rounded-lg text-[13px]" style={{ color: quiet ? C.dim : C.text, background: quiet ? 'transparent' : C.card, border: `1px solid ${quiet ? C.line : color}`, opacity: quiet ? 0.6 : 1 }}>
+                  {m.name}{r?.codes.length ? <b style={{ color }}> {r.codes.length}</b> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </header>
+      ) : (
+        <Heading title="Trouble codes" note="Engine, gearbox, brakes, airbags, body, climate and more." />
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Btn tone="main" onClick={onScan} disabled={busy || disabled}>{busy ? 'Working...' : reports ? 'Read again' : 'Read all modules'}</Btn>
         <Btn tone="danger" onClick={() => { setWithSafety(false); setAsking(all); }} disabled={busy || disabled || moving || all.length === 0}>Clear all codes</Btn>
@@ -86,7 +112,7 @@ export const CodesPanel: React.FC<Props> = ({ reports, clears, busy, progress, d
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-[16px] font-bold" style={{ color: C.text }}>{r.module.name}</h3>
-              <p className="text-[13px]" style={{ color: r.codes.length ? C.red : r.status === 'refused' ? C.amber : C.teal }}>
+              <p className="text-[13px]" style={{ color: r.codes.length ? C.red : r.status === 'refused' ? C.amber : C.good }}>
                 {r.status === 'refused' ? 'Found, but would not give its codes' : count(r.codes.length)}
               </p>
             </div>
@@ -102,6 +128,7 @@ export const CodesPanel: React.FC<Props> = ({ reports, clears, busy, progress, d
                     <span className="text-[13px] font-semibold" style={{ color: KIND[d.kind].color }}>{KIND[d.kind].label}</span>
                   </div>
                   <p className="text-[14px] leading-snug mt-0.5" style={{ color: C.soft }}>{describeDtc(d.code)}</p>
+                  {notes[noteKey(r.module.id, d.code)] && <p className="text-[13px] mt-1" style={{ color: notes[noteKey(r.module.id, d.code)].kind === 'back' ? C.amber : C.dim }}>{noteText(notes[noteKey(r.module.id, d.code)])}</p>}
                 </li>
               ))}
             </ul>
@@ -148,13 +175,13 @@ export const CodesPanel: React.FC<Props> = ({ reports, clears, busy, progress, d
           <div className="text-[14px] leading-relaxed grid gap-2" style={{ color: C.soft }}>
             <p>This erases the codes in: {chosen.map((r) => r.module.name).join(', ')}.</p>
             {chosen.some((r) => /^7E|^F:/.test(r.module.id)) && <p>For the engine it also erases the saved fault snapshot, the emissions self-checks and some learned fuel values.</p>}
-            <p>Ignition ON, engine OFF, car parked. Each module is read again afterwards, so you see what really cleared. A fault that is still present comes back.</p>
+            <p>Ignition ON, engine OFF, car parked. If a module asks for its diagnostic mode, the app opens it. Each module is read again afterwards, so you see what really cleared. A fault that is still present comes back.</p>
             {running && <p style={{ color: C.amber }}>The engine is running now. Turn it off first, then ignition ON. Many modules refuse to clear with it running.</p>}
             {chosen.some((r) => r.module.safety) && <p style={{ color: C.amber }}>This includes airbags or an unknown module. Clearing does not repair an airbag fault. Have it checked if the light returns.</p>}
           </div>
           {everything && safety.length > 0 && (
             <label className="flex items-center gap-3 min-h-[44px] text-[14px]" style={{ color: C.text }}>
-              <input type="checkbox" className="w-5 h-5 accent-[#65D6C2]" checked={withSafety} onChange={(e) => setWithSafety(e.target.checked)} />
+              <input type="checkbox" className="w-5 h-5 accent-[#E8C89A]" checked={withSafety} onChange={(e) => setWithSafety(e.target.checked)} />
               Also clear: {safety.map((r) => r.module.name).join(', ')}
             </label>
           )}

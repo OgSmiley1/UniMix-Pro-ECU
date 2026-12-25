@@ -110,7 +110,7 @@ export const DataPanel: React.FC<Props> = ({ readings, supported, poller, setup,
                 <button key={r.key} onClick={() => edit(r)} className="w-full text-left min-h-[52px] px-4 py-2 flex items-center justify-between gap-4" style={{ borderTop: i ? `1px solid ${C.line}` : 'none' }}>
                   <span className="text-[14px] leading-snug min-w-0" style={{ color: C.soft }}>
                     {setup.edits[r.key]?.name ?? r.name}
-                    {setup.edits[r.key] && <span className="text-[12px]" style={{ color: C.teal }}> edited</span>}
+                    {setup.edits[r.key] && <span className="text-[12px]" style={{ color: C.gold }}> edited</span>}
                     {setup.pins.includes(r.key) && <span className="text-[12px]" style={{ color: C.dim }}> pinned</span>}
                   </span>
                   <span className={`font-semibold tabular-nums text-right max-w-[55%] break-words ${s?.text ? 'text-[13px]' : 'text-[16px] shrink-0'}`} style={{ color: s?.ok ? C.text : C.dim }}>{s ? show(s) : 'waiting'}</span>
