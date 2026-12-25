@@ -1,527 +1,434 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ObdSession, SessionPhase, LinkStatus } from './lib/obd/session';
-import { EnhancedPoller } from './lib/obd/enhanced';
-import { isToyotaFamily } from './lib/obd/toyota';
-import type { FreezeFrame } from './lib/obd/modes';
+import type { FreezeFrame, Readiness, ReadingSample } from './lib/obd/modes';
+import type { ClearReport, ModuleReport, ScanProgress } from './lib/obd/modules';
 import type { SelfTestResult } from './lib/obd/selftest';
+import { ExtrasPoller, TOYOTA_READINGS } from './lib/obd/extras';
+import { describeDtc } from './lib/obd/dtc';
 import { DriveRecorder } from './lib/logging/recorder';
-import { createLogStore } from './lib/logging/store';
-import { LogsPanel } from './components/garage/LogsPanel';
+import { createLogStore, exportCsv } from './lib/logging/store';
 import { evaluateHealth } from './lib/vehicles/health';
-import { Transport } from './lib/transport/types';
-import { ReadingSample } from './lib/obd/modes';
-import type { Dtc } from './lib/obd/dtc';
-import type { EcuProbeResult, EcuDescriptor } from './lib/obd/scan';
-import {
-  LexusIsVariant,
-  bestLexusIsGuess,
-  LEXUS_IS_VARIANTS,
-  thresholdsFor,
-} from './lib/vehicles/lexus-is';
-import { ConnectBar } from './components/garage/ConnectBar';
+import type { Transport } from './lib/transport/types';
+import { LexusIsVariant, bestLexusIsGuess, LEXUS_IS_VARIANTS, thresholdsFor } from './lib/vehicles/lexus-is';
+import { SprintTimer, TripMeter } from './lib/vehicles/trip';
+import { CodeNote, loadHistory, recordClears, recordScan, saveHistory } from './lib/storage/history';
+import { loadLastAdapter, saveLastAdapter } from './lib/storage/adapter';
+import type { Point } from './components/garage/Graph';
+import { UserSetup, loadSetup, saveSetup } from './lib/storage/custom';
 import { Dashboard } from './components/garage/Dashboard';
-import { DtcPanel } from './components/garage/DtcPanel';
-import { EcuScanPanel } from './components/garage/EcuScanPanel';
+import { CodesPanel } from './components/garage/CodesPanel';
+import { DataPanel } from './components/garage/DataPanel';
+import { ConsolePanel, ProtocolPicker } from './components/garage/ConsolePanel';
+import { ConnectScreen } from './components/garage/ConnectScreen';
+import { LogsPanel } from './components/garage/LogsPanel';
 import { VehiclePanel } from './components/garage/VehiclePanel';
-import { TerminalPanel, TerminalLine } from './components/garage/TerminalPanel';
 import { AnalysisPanel } from './components/garage/AnalysisPanel';
-import { BrandWordmark } from './components/garage/Brand';
-import { upsertFromDetection, saveInspection } from './lib/storage/profiles';
+import { BrandMark } from './components/garage/Brand';
+import { Btn, C, Card, Heading } from './components/garage/ui';
 
-type Tab = 'dashboard' | 'codes' | 'logs' | 'scan' | 'vehicle' | 'analysis' | 'terminal';
-
-// Requested PIDs. Only the ones the engine reports as supported are polled;
-// the session splits them into a fast tier (every round) and a slow tier.
-const DEFAULT_POLL = [
-  0x0c, 0x0d, 0x11, 0x04, 0x0e, 0x10, 0x0b, // fast: rpm, speed, throttle, load, timing, MAF, MAP
-  0x05, 0x0f, 0x06, 0x07, 0x08, 0x09, 0x42, 0x2f, 0x46, 0x5c, 0x33, 0x1f, // slow
-];
-const ENHANCED_KEY_MIN = 0x100;
+const VERSION = __APP_VERSION__;
 const SAVED_VARIANT_KEY = 'autiq.variantId';
+const TABS = [
+  ['live', 'Live'],
+  ['codes', 'Codes'],
+  ['data', 'Data'],
+  ['console', 'Console'],
+  ['more', 'More'],
+] as const;
+/** How much of each reading the graphs keep. */
+const TRACE_MS = 120_000;
+type Tab = (typeof TABS)[number][0];
 
 const App: React.FC = () => {
   const [session, setSession] = useState<ObdSession | null>(null);
   const [phase, setPhase] = useState<SessionPhase>('idle');
-  const [phaseMsg, setPhaseMsg] = useState('Waiting for adapter');
-  const [tab, setTab] = useState<Tab>('dashboard');
-  const [readings, setReadings] = useState<Record<number, ReadingSample>>({});
-  const tracesRef = useRef<Record<number, number[]>>({});
-  const [, forceTick] = useState(0);
-  const [terminal, setTerminal] = useState<TerminalLine[]>([]);
-  const [dtcs, setDtcs] = useState<{ stored: Dtc[]; pending: Dtc[]; permanent: Dtc[] }>({
-    stored: [],
-    pending: [],
-    permanent: [],
-  });
-  const [dtcBusy, setDtcBusy] = useState(false);
-  const [scanBusy, setScanBusy] = useState(false);
-  const [scanProgress, setScanProgress] = useState<{ done: number; total: number; label: string } | null>(null);
-  const [scanResults, setScanResults] = useState<EcuProbeResult[]>([]);
-  const [variant, setVariant] = useState<LexusIsVariant | null>(null);
-  const [summary, setSummary] = useState({
-    vin: null as string | null,
-    cals: [] as { id: string; cvn?: string }[],
-    protocol: '',
-    adapterLabel: '',
-    voltage: 0,
-  });
-  const [error, setError] = useState<string | null>(null);
+  const [phaseMsg, setPhaseMsg] = useState('');
   const [link, setLink] = useState<LinkStatus>({ state: 'disconnected', attempt: 0 });
-  const [freezeFrame, setFreezeFrame] = useState<FreezeFrame | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('live');
+  const [readings, setReadings] = useState<Record<number, ReadingSample>>({});
+  const [setup, setSetup] = useState<UserSetup>(loadSetup);
+  const [variant, setVariant] = useState<LexusIsVariant | null>(() => {
+    try {
+      const id = localStorage.getItem(SAVED_VARIANT_KEY);
+      return LEXUS_IS_VARIANTS.find((x) => x.id === id) ?? null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [reports, setReports] = useState<ModuleReport[] | null>(null);
+  const [clears, setClears] = useState<ClearReport[]>([]);
+  const [job, setJob] = useState<'codes' | 'data' | null>(null);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
+  const [freezeFrame, setFreezeFrame] = useState<FreezeFrame | null | undefined>();
+  const [readiness, setReadiness] = useState<Readiness | null>(null);
   const [selfTest, setSelfTest] = useState<SelfTestResult | null>(null);
-  const [fastPath, setFastPath] = useState(false);
-  const recorderRef = useRef(new DriveRecorder());
+
+  const [notes, setNotes] = useState<Record<string, CodeNote>>({});
+  const traces = useRef<Record<number, Point[]>>({});
+  const trip = useRef(new TripMeter());
+  const [sprint, setSprint] = useState<SprintTimer | null>(null);
+  const sprintRef = useRef<SprintTimer | null>(null);
+  // Go back to the last adapter by itself only when the app opens, not after a disconnect.
+  const [autoConnect, setAutoConnect] = useState(true);
+
+  const recorder = useRef(new DriveRecorder());
   const [recording, setRecording] = useState(false);
   const [logVersion, setLogVersion] = useState(0);
   const logStore = useMemo(() => createLogStore(), []);
 
-  const connected = phase === 'ready' || phase === 'initializing' || phase === 'identifying';
+  const settingUp = phase === 'connecting' || phase === 'initializing' || phase === 'identifying';
+  // The first connection shows the connect screen; a later reconnect keeps the app open.
+  const [opened, setOpened] = useState(false);
+  const linkDown = link.state !== 'live' || settingUp;
 
-  const redline = variant?.redlineRpm ?? 7000;
-  const thresholds = thresholdsFor(variant);
-  const linkDown = link.state !== 'live';
-
-  // Remember a manually chosen vehicle: many GCC cars never answer the VIN request.
-  useEffect(() => {
-    try {
-      const id = localStorage.getItem(SAVED_VARIANT_KEY);
-      const v = id ? LEXUS_IS_VARIANTS.find((x) => x.id === id) : undefined;
-      if (v) setVariant(v);
-    } catch {}
-  }, []);
   const pickVariant = useCallback((v: LexusIsVariant | null) => {
     setVariant(v);
     try {
       if (v) localStorage.setItem(SAVED_VARIANT_KEY, v.id);
       else localStorage.removeItem(SAVED_VARIANT_KEY);
-    } catch {}
+    } catch {
+      /* private mode: the choice lasts until the app closes */
+    }
   }, []);
 
-  // Toyota/Lexus enhanced (Mode 21) PIDs ride in the slow tier on a Toyota-family engine.
+  const changeSetup = useCallback((s: UserSetup) => {
+    setSetup(s);
+    saveSetup(s);
+  }, []);
+
   useEffect(() => {
     if (!session) return;
-    if (variant && isToyotaFamily('Lexus', variant.engineCode)) {
-      if (!session.enhancedPoller) session.enableEnhanced(new EnhancedPoller());
-    } else session.disableEnhanced();
-  }, [session, variant]);
-
-  // Guess a Lexus IS variant from the VIN the ECM returns.
-  useEffect(() => {
-    if (!summary.vin || variant) return;
-    const g = bestLexusIsGuess(summary.vin);
-    if (g) setVariant(g);
-  }, [summary.vin, variant]);
+    const defs = [...TOYOTA_READINGS, ...setup.readings];
+    if (session.extrasPoller) session.extrasPoller.setReadings(defs);
+    else session.setExtras(new ExtrasPoller(defs));
+  }, [session, setup.readings]);
+  useEffect(() => session?.setEdits(setup.edits), [session, setup.edits]);
 
   const connect = useCallback(async (transport: Transport) => {
     setError(null);
     setReadings({});
-    tracesRef.current = {};
-    setTerminal([]);
+    setReports(null);
+    setClears([]);
     setFreezeFrame(undefined);
+    setReadiness(null);
     setSelfTest(null);
-    const s = new ObdSession(transport);
-    s.on('link', (l) => setLink(l));
-    s.on('warning', (w) => setError(w));
+    setNotes({});
+    setAutoConnect(false);
+    traces.current = {};
+    trip.current = new TripMeter();
+    sprintRef.current = null;
+    setSprint(null);
+    const s = new ObdSession(transport, { hint: loadLastAdapter()?.protocol });
+    s.on('link', (l) => {
+      setLink(l);
+      if (l.state === 'waiting') setError(null);
+      if (l.state !== 'live') return;
+      const guess = bestLexusIsGuess(s.summary.vin);
+      if (guess) setVariant((v) => v ?? guess);
+      const info = transport.info();
+      if (info?.deviceId && info.vendor?.startsWith('SPP')) saveLastAdapter({ name: info.label, address: info.deviceId, protocol: s.summary.protocol });
+    });
+    s.on('warning', setError);
     s.on('phase', ({ phase: p, message }) => {
       setPhase(p);
       setPhaseMsg(message);
-      setSummary((cur) => ({
-        ...cur,
-        protocol: s.summary.protocol,
-        adapterLabel: s.summary.adapterLabel,
-        voltage: s.summary.voltage,
-        vin: s.summary.vin,
-        cals: s.summary.cals,
-      }));
-      setFastPath(s.summary.fastPath);
       if (p === 'ready') setError(null);
     });
+    // Readings arrive many times a second; draw them in groups.
+    let queue: Record<number, ReadingSample> = {};
+    let timer: ReturnType<typeof setTimeout> | null = null;
     s.on('reading', (r) => {
-      setReadings((cur) => ({ ...cur, [r.pid]: r }));
-      recorderRef.current.add(r);
+      queue[r.pid] = r;
+      recorder.current.add(r);
+      trip.current.add(r);
+      const timing = sprintRef.current;
+      if (timing) {
+        timing.add(r);
+        if (timing.state === 'done' || timing.state === 'aborted') s.setFocus(null);
+      }
       if (r.ok && r.value !== null) {
-        const t = tracesRef.current;
-        const arr = t[r.pid] || [];
-        arr.push(r.value as number);
-        if (arr.length > 60) arr.shift();
-        t[r.pid] = arr;
-        forceTick((n) => (n + 1) % 1e9);
+        const line = (traces.current[r.pid] ??= []);
+        line.push({ t: r.ts, v: r.value });
+        while (line[0].t < r.ts - TRACE_MS) line.shift();
       }
+      timer ??= setTimeout(() => {
+        const batch = queue;
+        queue = {};
+        timer = null;
+        setReadings((cur) => ({ ...cur, ...batch }));
+      }, 60);
     });
-    s.on('log', (l) => {
-      setTerminal((cur) => {
-        const next = [...cur, l];
-        return next.length > 200 ? next.slice(-200) : next;
-      });
-    });
+    setSession(s);
     try {
-      setSession(s);
       await s.start();
-      s.setPollingPids(DEFAULT_POLL);
+      s.pollEverything();
       s.startPolling();
-      if (s.summary.vin) {
-        upsertFromDetection(s.summary.vin, variant);
-      }
-    } catch (e: any) {
-      setError(`${e?.message || 'Connect failed'}. Check the adapter is plugged in and the ignition is ON, then try again.`);
-      try {
-        await s.stop();
-      } catch {}
+      setOpened(true);
+    } catch (e) {
+      await s.stop().catch(() => undefined);
       setSession(null);
+      setError(`${(e as Error)?.message || 'Could not connect'}. Check that the adapter is plugged in and the ignition is ON.`);
     }
-  }, [variant]);
+  }, []);
 
-  const disconnect = useCallback(async () => {
-    if (!session) return;
-    try {
-      // Persist an inspection record for this session.
-      saveInspection({
-        id: `ins_${Date.now()}`,
-        vehicleId: summary.vin || 'unknown',
-        startedAt: Date.now() - 1,
-        endedAt: Date.now(),
-        protocol: summary.protocol,
-        adapter: summary.adapterLabel,
-        dtcs: [...dtcs.stored, ...dtcs.pending, ...dtcs.permanent].map((d) => ({
-          code: d.code,
-          kind: d.kind,
-          ecu: d.ecu,
-          description: d.description,
-        })),
-      });
-    } catch {}
-    if (recorderRef.current.recording) await stopRecording();
-    await session.stop();
-    setSession(null);
-    setLink({ state: 'disconnected', attempt: 0 });
-  }, [session, dtcs, summary.vin, summary.protocol, summary.adapterLabel]);
-
-  const startRecording = useCallback(() => {
-    recorderRef.current.start({
-      vehicle: variant?.engine,
-      vin: summary.vin,
-      adapter: summary.adapterLabel,
-      protocol: summary.protocol,
-    });
-    setRecording(true);
-  }, [variant, summary.vin, summary.adapterLabel, summary.protocol]);
-
-  async function stopRecording() {
-    const log = recorderRef.current.stop();
+  const stopRecording = async () => {
+    const log = recorder.current.stop();
     setRecording(false);
-    if (log.rows.length > 0) {
-      await logStore.save(log).catch((e) => setError(`Could not save the log: ${e?.message ?? e}`));
-      setLogVersion((n) => n + 1);
+    if (!log.rows.length) return;
+    await logStore.save(log).catch((e) => setError(`Could not save the log: ${e?.message ?? e}`));
+    setLogVersion((n) => n + 1);
+  };
+
+  const disconnect = async () => {
+    if (recorder.current.recording) await stopRecording();
+    await session?.stop();
+    setSession(null);
+    setOpened(false);
+    setTab('live');
+  };
+
+  /** Run one long job; polling waits by itself while it holds the adapter. */
+  const run = async (kind: 'codes' | 'data', work: (s: ObdSession) => Promise<void>) => {
+    if (!session || job) return;
+    setJob(kind);
+    setNotice(null);
+    try {
+      await work(session);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setJob(null);
+      setProgress(null);
     }
+  };
+
+  const engineDetails = async (s: ObdSession, list: ModuleReport[]) => {
+    setReadiness(await s.readReadiness().catch(() => null));
+    const engineHasCodes = list.some((r) => /^(7E0|F:)/.test(r.module.id) && r.codes.length);
+    setFreezeFrame(engineHasCodes ? await s.readFreezeFrame().catch(() => null) : null);
+  };
+  const startSprint = (on: boolean) => {
+    const t = on ? new SprintTimer() : null;
+    sprintRef.current = t;
+    setSprint(t);
+    session?.setFocus(on ? [0x0d] : null);
+  };
+  const remember = (list: ModuleReport[]) => {
+    const { history, notes: found } = recordScan(loadHistory(), list);
+    saveHistory(history);
+    setNotes(found);
+  };
+  const scan = () =>
+    run('codes', async (s) => {
+      setClears([]);
+      setReports([]);
+      const list = await s.scanModules(undefined, setProgress, (r) => setReports((cur) => [...(cur ?? []), r]));
+      setReports(list);
+      remember(list);
+      await engineDetails(s, list);
+    });
+  const deepSearch = () =>
+    run('codes', async (s) => {
+      const found = await s.searchAllModules(setProgress);
+      setReports((cur) => [...(cur ?? []).filter((r) => !found.some((f) => f.module.id === r.module.id)), ...found]);
+      remember([...(reports ?? []), ...found]);
+      setNotice(found.length ? `Found ${found.length} more module${found.length === 1 ? '' : 's'}.` : 'No other modules answered.');
+    });
+  const clear = (targets: ModuleReport[]) =>
+    run('codes', async (s) => {
+      setClears([]);
+      const done = await s.clearModules(true, targets, setProgress, (c) => setClears((cur) => [...cur, c]));
+      saveHistory(recordClears(loadHistory(), targets, done));
+      const next = (reports ?? []).map((r) => done.find((c) => c.module.id === r.module.id)?.after ?? r);
+      setReports(next);
+      await engineDetails(s, next);
+    });
+  const tryUnlisted = () =>
+    run('data', async (s) => {
+      const found = await s.tryUnlisted(setProgress);
+      s.extrasPoller?.retry();
+      setNotice(found.length ? `Found ${found.length} more reading${found.length === 1 ? '' : 's'}.` : 'No unlisted standard readings answered.');
+    });
+
+  const share = (name: string, text: string) => {
+    const r = exportCsv(`${name}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.txt`, text, 'share', 'text/plain');
+    if (!r.ok) setError(`Could not share: ${r.where}`);
+  };
+  const head = () => {
+    const x = session?.summary;
+    return [`AutiQ Garage ${VERSION}`, variant?.engine ?? 'Vehicle not chosen', `Adapter: ${x?.adapterLabel}`, `Protocol: ${x?.protocol}`, `Standard readings: ${x?.supported.map((p) => p.toString(16).toUpperCase()).join(' ')}`, ''];
+  };
+  const shareLog = () => session && share('autiq-adapter-log', [...head(), ...session.log.map((l) => `${new Date(l.at).toISOString().slice(11, 23)} ${l.dir === 'tx' ? '>' : ' '} ${l.text.replace(/[\r\n]+/g, ' | ')}`)].join('\n'));
+  const shareReport = () =>
+    share('autiq-codes', [
+      ...head(),
+      ...(reports ?? []).flatMap((r) => [
+        `${r.module.name} (${r.module.id}): ${r.status}${r.detail ? `, ${r.detail}` : ''}`,
+        ...r.codes.map((d) => `  ${d.code} ${d.kind}: ${describeDtc(d.code)}`),
+        ...r.exchange.map((x) => `    > ${x.sent}  ${x.reply.replace(/[\r\n]+/g, ' | ')}`),
+      ]),
+      ...clears.map((c) => `Clear ${c.module.name}: ${c.outcome}. ${c.detail}`),
+    ].join('\n'));
+
+  const health = useMemo(() => evaluateHealth(readings, thresholdsFor(variant)), [readings, variant]);
+  const codes = (reports ?? []).flatMap((r) => r.codes);
+  const speed = readings[0x0d]?.value ?? 0;
+  const rpm = readings[0x0c]?.value ?? 0;
+  const status = link.state === 'live' && !settingUp ? (job ? 'Working' : session?.adapterTouched ? 'Paused' : 'Live') : link.state === 'waiting' && !settingUp ? 'Waiting' : link.state === 'disconnected' && !settingUp ? 'Disconnected' : 'Reconnecting';
+
+  const shell = (children: React.ReactNode) => (
+    <div className="app-height flex flex-col overflow-hidden" style={{ background: C.bg, color: C.text, paddingTop: 'env(safe-area-inset-top)' }}>{children}</div>
+  );
+
+  if (!session || !opened) {
+    return shell(<ConnectScreen connecting={session ? phaseMsg || 'Connecting' : null} error={error} onConnect={(t) => void connect(t)} onCancel={() => void disconnect()} autoConnect={autoConnect} />);
   }
 
-  const readFreeze = useCallback(async () => {
-    if (!session) return;
-    setDtcBusy(true);
-    try {
-      setFreezeFrame(await session.readFreezeFrame());
-    } finally {
-      setDtcBusy(false);
-    }
-  }, [session]);
-
-  const runSelfTestNow = useCallback(async () => {
-    if (!session) return;
-    session.stopPolling();
-    try {
-      setSelfTest(await session.selfTest());
-    } finally {
-      session.startPolling();
-    }
-  }, [session]);
-
-  const readCodes = useCallback(async () => {
-    if (!session) return;
-    setDtcBusy(true);
-    try {
-      const r = await session.readAllDtcs();
-      setDtcs(r);
-    } finally {
-      setDtcBusy(false);
-    }
-  }, [session]);
-
-  const clearCodes = useCallback(async () => {
-    if (!session) return;
-    setDtcBusy(true);
-    try {
-      const ok = await session.clearDtcsWithConfirm(true);
-      if (ok) setDtcs({ stored: [], pending: [], permanent: [] });
-    } finally {
-      setDtcBusy(false);
-    }
-  }, [session]);
-
-  const scanEcus = useCallback(async () => {
-    if (!session) return;
-    setScanBusy(true);
-    setScanResults([]);
-    setScanProgress({ done: 0, total: 0, label: 'Starting' });
-    try {
-      const r = await session.scanAllEcus((p) => {
-        setScanProgress({
-          done: p.done,
-          total: p.total,
-          label: `${p.current.label} (${p.current.reqHeader})`,
-        });
-      });
-      setScanResults(r);
-    } finally {
-      setScanBusy(false);
-      setScanProgress(null);
-    }
-  }, [session]);
-
-  // The terminal itself blocks write/reset commands unless the user unlocks them.
-  const sendRaw = useCallback(
-    (cmd: string) => {
-      session?.elm.send(cmd).catch(() => {});
-    },
-    [session],
+  const tabs = (cls: string) => (
+    <nav className={cls} style={{ borderColor: C.line }} aria-label="Sections">
+      {TABS.map(([id, label]) => (
+        <button
+          key={id}
+          onClick={() => setTab(id)}
+          aria-current={tab === id ? 'page' : undefined}
+          className="flex-1 md:flex-none min-h-[56px] md:min-h-[44px] md:px-4 text-[14px] font-semibold relative"
+          style={{ color: tab === id ? C.gold : C.dim }}
+        >
+          {label}
+          {id === 'codes' && codes.length > 0 && <span className="ml-1 tabular-nums" style={{ color: C.red }}>{codes.length}</span>}
+          {id === 'more' && recording && <span className="ml-1" style={{ color: C.red }}>rec</span>}
+          {tab === id && <span className="absolute left-1/2 -translate-x-1/2 top-0 h-[3px] w-8 rounded-b-full" style={{ background: C.gold }} />}
+        </button>
+      ))}
+    </nav>
   );
 
-  const health = useMemo(() => evaluateHealth(readings, thresholds), [readings, thresholds]);
-  const enhancedReadings = Object.values(readings).filter((r) => r.pid >= ENHANCED_KEY_MIN);
-  const bank2 = [0x08, 0x09].map((p) => readings[p]).filter(Boolean);
-
-  const tabBtn = (t: Tab, label: string) => (
-    <button
-      key={t}
-      onClick={() => setTab(t)}
-      className="px-3 py-2 rounded-xl text-[10px] font-black tracking-[0.25em] uppercase"
-      style={{
-        background: tab === t ? '#132124' : 'transparent',
-        color: tab === t ? '#E7F8F4' : '#6B8A95',
-        border: `1px solid ${tab === t ? 'rgba(101,214,194,0.25)' : 'transparent'}`,
-      }}
-    >
-      {label}
-    </button>
-  );
-
-  return (
-    <div
-      className="h-screen w-screen flex flex-col overflow-hidden"
-      style={{ background: '#07100F', color: '#D9E6EA', fontFamily: 'IBM Plex Sans, ui-sans-serif, system-ui' }}
-    >
-      <header
-        className="flex items-center justify-between px-5 py-3 border-b"
-        style={{ borderColor: 'rgba(101,214,194,0.08)' }}
-      >
-        <BrandWordmark />
-        <div className="hidden md:flex gap-1">
-          {tabBtn('dashboard', 'Live')}
-          {tabBtn('codes', 'Codes')}
-          {tabBtn('logs', recording ? '● Logs' : 'Logs')}
-          {tabBtn('scan', 'ECUs')}
-          {tabBtn('vehicle', 'Vehicle')}
-          {tabBtn('analysis', 'Analysis')}
-          {tabBtn('terminal', 'Terminal')}
+  return shell(
+    <>
+      <header className="flex items-center justify-between gap-3 px-4 py-2 border-b" style={{ borderColor: C.line }}>
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandMark size={32} />
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold truncate">{variant ? `Lexus ${variant.engine.replace(/.*\((.*)\)/, '$1')}` : 'AutiQ Garage'}</div>
+            <div className="text-[12px] truncate" style={{ color: C.dim }}>{session.summary.protocol === 'unknown' ? session.summary.adapterLabel : session.summary.protocol}</div>
+          </div>
+        </div>
+        {tabs('hidden md:flex')}
+        <div className="flex items-center gap-2 text-[13px] font-semibold shrink-0" role="status" style={{ color: status === 'Live' ? C.good : C.amber }}>
+          <span className="w-2 h-2 rounded-full" style={{ background: 'currentColor' }} />
+          {status}
         </div>
       </header>
 
-      <ConnectBar
-        connected={connected}
-        phase={phaseMsg}
-        protocol={summary.protocol}
-        adapterLabel={summary.adapterLabel}
-        voltage={summary.voltage}
-        onConnect={connect}
-        onDisconnect={disconnect}
-        link={connected ? link : undefined}
-        onReconnect={() => session?.reconnectNow()}
-        onSelfTest={runSelfTestNow}
-      />
-      {connected && (
-        <div className="px-5 py-1.5 text-[10px] font-mono tracking-wider flex flex-wrap gap-4" style={{ background: '#09130F', color: '#6B8A95' }}>
-          <span>{variant ? variant.engine : 'Vehicle not chosen — pick it in the Vehicle tab'}</span>
-          <span>{session?.activePids.length ?? 0} live PIDs</span>
-          <span>{fastPath ? 'Fast link: engine-only' : 'Standard link'}</span>
-          {recording && <span style={{ color: '#F26A6A' }}>● Recording</span>}
-          <span>Do not use the screen while driving</span>
+      {link.state !== 'live' && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2 text-[14px]" style={{ background: '#2A2218', color: C.amber }}>
+          <span>{settingUp ? phaseMsg : link.state === 'waiting' ? 'Adapter connected. Turn the ignition ON and the app carries on by itself.' : link.state === 'reconnecting' ? `Lost the car. Trying again (${link.attempt}).` : 'Disconnected. The values shown are old.'}</span>
+          <Btn onClick={() => session.reconnectNow()} disabled={settingUp}>Reconnect</Btn>
         </div>
       )}
-      {selfTest && (
-        <div className="px-5 py-3 text-[11px] border-b" style={{ background: '#0F1A1E', borderColor: 'rgba(101,214,194,0.08)' }}>
-          <div className="flex items-center justify-between">
-            <span className="font-black tracking-widest uppercase text-[10px]" style={{ color: selfTest.ok ? '#65D6C2' : '#F26A6A' }}>
-              Self-test {selfTest.ok ? 'passed' : 'failed'}
-            </span>
-            <button onClick={() => setSelfTest(null)} className="text-[9px] font-mono uppercase" style={{ color: '#6B8A95' }}>Close</button>
-          </div>
-          <ul className="mt-1 grid gap-0.5">
-            {selfTest.checks.map((c) => (
-              <li key={c.name} style={{ color: c.ok ? '#9EB7BF' : '#F2B64A' }}>
-                {c.ok ? '✓' : '✗'} {c.name}: {c.detail}
-              </li>
-            ))}
-          </ul>
+      {(error || notice) && (
+        <div role="alert" className="flex items-center justify-between gap-3 px-4 py-2 text-[14px]" style={{ background: error ? '#2A1A1F' : '#13271F', color: error ? '#FFA3A3' : C.good }}>
+          <span className="leading-snug">{error ?? notice}</span>
+          <Btn tone="ghost" onClick={() => { setError(null); setNotice(null); }}>Close</Btn>
         </div>
       )}
 
-      {error && (
-        <div
-          className="px-5 py-2 text-[11px]"
-          style={{ background: '#2A1A1F', color: '#F26A6A', borderBottom: '1px solid rgba(242,106,106,0.3)' }}
-        >
-          {error}
-        </div>
-      )}
-
-      {!connected && (
-        <div className="flex-1 flex items-center justify-center p-8">
-          <div
-            className="max-w-xl w-full rounded-3xl p-8 text-center"
-            style={{ background: '#0F1A1E', border: '1px solid rgba(101,214,194,0.1)' }}
-          >
-            <BrandWordmark />
-            <h1 className="mt-6 text-2xl font-black tracking-tight" style={{ color: '#E7F8F4' }}>
-              Connect your adapter
-            </h1>
-            <p className="mt-2 text-[12px] leading-relaxed" style={{ color: '#9EB7BF' }}>
-              OBD-II diagnostics, live telemetry and data logging over a real ELM327 adapter
-              (Bluetooth or USB). No simulated data: if nothing is connected, nothing is shown.
-              This app reads the car; it does not tune or reflash the engine computer.
-            </p>
-            <ul
-              className="mt-4 text-[11px] tracking-wider uppercase font-mono grid gap-1 text-left mx-auto max-w-sm"
-              style={{ color: '#6B8A95' }}
-            >
-              <li>· BLE: Vgate, BlueDriver clones, Nordic UART ELM327</li>
-              <li>· USB: FTDI / CH340 ELM327 over Web Serial</li>
-              <li>· Protocols: CAN 11/29-bit, ISO-9141, KWP2000</li>
-            </ul>
-            <p className="mt-6 text-[10px]" style={{ color: '#5B7680' }}>
-              Workshop use only. Keep ignition on for most reads; follow adapter and vehicle
-              service procedures before clearing codes.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {connected && (
-        <main className="flex-1 overflow-y-auto">
-          {tab === 'dashboard' && (
-            <Dashboard
-              readings={readings}
-              traces={tracesRef.current}
-              lastTickAt={Date.now()}
-              redline={redline}
-              linkDown={linkDown}
-            />
-          )}
-          {tab === 'dashboard' && (
-            <section className="px-5 pb-24 grid gap-4">
-              {health.length > 0 && (
-                <div className="rounded-2xl p-4" style={{ background: '#0F1A1E', border: '1px solid rgba(101,214,194,0.08)', opacity: linkDown ? 0.4 : 1 }}>
-                  <h3 className="text-[10px] font-black tracking-[0.3em] uppercase" style={{ color: '#D9E6EA' }}>
-                    Health vs {variant ? variant.engineCode : 'generic'} normal ranges
-                  </h3>
-                  <ul className="mt-2 grid gap-1 text-[11px]">
-                    {health.map((h) => (
-                      <li key={h.key} style={{ color: h.level === 'fault' ? '#F26A6A' : h.level === 'watch' ? '#F2B64A' : '#9EB7BF' }}>
-                        {h.level === 'ok' ? '●' : '▲'} <b>{h.label}</b> — {h.detail}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {(bank2.length > 0 || enhancedReadings.length > 0) && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2" style={{ opacity: linkDown ? 0.4 : 1 }}>
-                  {[...bank2, ...enhancedReadings].map((r) => (
-                    <div key={r.pid} className="rounded-xl p-3" style={{ background: '#132124' }}>
-                      <div className="text-[9px] font-mono tracking-widest uppercase" style={{ color: '#6B8A95' }}>
-                        {r.name}
-                        {r.pid >= ENHANCED_KEY_MIN && <span style={{ color: '#F2B64A' }}> · advisory</span>}
-                      </div>
-                      <div className="text-[15px] font-black" style={{ color: '#E7F8F4' }}>
-                        {r.value === null ? '—' : `${r.value} ${r.unit}`}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {variant?.redlineVerified === false && (
-                <p className="text-[10px]" style={{ color: '#5B7680' }}>
-                  Tach redline {variant.redlineRpm} rpm is not confirmed from a factory document for this engine.
-                </p>
-              )}
-            </section>
-          )}
-          {tab === 'codes' && (
-            <DtcPanel
-              stored={dtcs.stored}
-              pending={dtcs.pending}
-              permanent={dtcs.permanent}
-              busy={dtcBusy}
-              onRead={readCodes}
-              onClear={clearCodes}
-              freezeFrame={freezeFrame}
-              onReadFreezeFrame={readFreeze}
-            />
-          )}
-          {tab === 'logs' && (
+      <main className="flex-1 overflow-y-auto overscroll-contain">
+        {tab === 'live' && (
+          <Dashboard
+            readings={readings}
+            redline={variant?.redlineRpm ?? 6500}
+            redlineVerified={!!variant?.redlineVerified}
+            linkDown={linkDown}
+            busy={!!job || session.adapterTouched}
+            supported={session.summary.supported}
+            health={health}
+            pins={setup.pins}
+            traces={traces.current}
+            trip={trip.current.totals()}
+            onResetTrip={() => (trip.current = new TripMeter())}
+            sprint={sprint}
+            onSprint={startSprint}
+            onOpenData={() => setTab('data')}
+          />
+        )}
+        {tab === 'codes' && (
+          <CodesPanel
+            reports={reports}
+            clears={clears}
+            notes={notes}
+            busy={job === 'codes'}
+            progress={progress}
+            disabled={linkDown || !!job}
+            moving={speed > 0}
+            running={rpm > 0}
+            onScan={() => void scan()}
+            onDeepSearch={() => void deepSearch()}
+            onClear={(t) => void clear(t)}
+            onShare={shareReport}
+            freezeFrame={freezeFrame}
+            readiness={readiness}
+          />
+        )}
+        {tab === 'data' && (
+          <DataPanel
+            readings={readings}
+            supported={session.summary.supported}
+            poller={session.extrasPoller}
+            setup={setup}
+            onSetup={changeSetup}
+            onTryUnlisted={() => void tryUnlisted()}
+            progress={job === 'data' ? progress : null}
+            disabled={linkDown || !!job}
+          />
+        )}
+        {tab === 'console' && <ConsolePanel session={session} setup={setup} onSetup={changeSetup} disabled={linkDown || !!job} moving={speed > 0} onShareLog={shareLog} />}
+        {tab === 'more' && (
+          <div className="p-4 grid gap-6 max-w-3xl mx-auto">
             <LogsPanel
               store={logStore}
               recording={recording}
-              rowCount={recorderRef.current.rowCount}
+              rowCount={recorder.current.rowCount}
               canRecord={!linkDown}
-              onStart={startRecording}
+              onStart={() => {
+                recorder.current.start({ vehicle: variant?.engine, vin: session.summary.vin, adapter: session.summary.adapterLabel, protocol: session.summary.protocol });
+                setRecording(true);
+              }}
               onStop={() => void stopRecording()}
               version={logVersion}
             />
-          )}
-          {tab === 'scan' && (
-            <EcuScanPanel
-              busy={scanBusy}
-              progress={scanProgress}
-              results={scanResults}
-              onScan={scanEcus}
-            />
-          )}
-          {tab === 'vehicle' && (
-            <VehiclePanel
-              vin={summary.vin}
-              cals={summary.cals}
-              protocol={summary.protocol}
-              variant={variant}
-              onPick={pickVariant}
-            />
-          )}
-          {tab === 'analysis' && (
-            <AnalysisPanel
-              readings={readings}
-              dtcs={[...dtcs.stored, ...dtcs.pending, ...dtcs.permanent]}
-              vin={summary.vin}
-              profile={variant?.engine}
-            />
-          )}
-          {tab === 'terminal' && (
-            <TerminalPanel lines={terminal} onSend={sendRaw} canSend={connected} />
-          )}
-        </main>
-      )}
-
-      {connected && (
-        <nav
-          className="md:hidden fixed bottom-0 left-0 right-0 flex overflow-x-auto border-t"
-          style={{ background: '#0B1518', borderColor: 'rgba(101,214,194,0.08)' }}
-        >
-          {tabBtn('dashboard', 'Live')}
-          {tabBtn('codes', 'Codes')}
-          {tabBtn('logs', recording ? '● Logs' : 'Logs')}
-          {tabBtn('scan', 'ECUs')}
-          {tabBtn('vehicle', 'Vehicle')}
-          {tabBtn('analysis', 'Analysis')}
-          {tabBtn('terminal', 'Terminal')}
-        </nav>
-      )}
-    </div>
+            <AnalysisPanel readings={readings} dtcs={codes} />
+            <VehiclePanel vin={session.summary.vin} cals={session.summary.cals} variant={variant} onPick={pickVariant} />
+            <section className="grid gap-3">
+              <Heading title="Connection" />
+              <ProtocolPicker session={session} disabled={linkDown || !!job} onDone={(ok) => setNotice(ok ? `Connected with ${session.summary.protocol}.` : null)} />
+              {selfTest && (
+                <Card>
+                  <ul className="grid gap-2 text-[14px]">
+                    {selfTest.checks.map((c) => (
+                      <li key={c.name} style={{ color: C.soft }}><b style={{ color: c.ok ? C.good : C.amber }}>{c.ok ? 'OK' : 'Problem'}</b> {c.name}: {c.detail}</li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <Btn onClick={() => void session.selfTest().then(setSelfTest, (e) => setError(e.message))} disabled={linkDown || !!job}>Test adapter</Btn>
+                <Btn onClick={shareLog}>Share adapter log</Btn>
+                <Btn tone="danger" className="col-span-2" onClick={() => void disconnect()}>Disconnect</Btn>
+              </div>
+              <p className="text-[12px] leading-relaxed" style={{ color: C.dim }}>
+                AutiQ Garage {VERSION}. Toyota data definitions adapted from OBDb Lexus-IS, CC BY-SA 4.0. Module addresses from commaai/opendbc, MIT.
+              </p>
+            </section>
+          </div>
+        )}
+      </main>
+      {tabs('md:hidden flex border-t')}
+      <div className="md:hidden" style={{ height: 'env(safe-area-inset-bottom)' }} />
+    </>,
   );
 };
 

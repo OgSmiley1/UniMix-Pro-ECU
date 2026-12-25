@@ -85,14 +85,14 @@ export function createLogStore(): LogStore {
  * Hand a CSV to the user. Inside the AutiQ Android app the native bridge
  * saves it to Downloads or opens the share sheet; in a browser it downloads.
  */
-export function exportCsv(fileName: string, csv: string, how: 'save' | 'share' = 'save'): { ok: boolean; where: string } {
+export function exportCsv(fileName: string, csv: string, how: 'save' | 'share' = 'save', mime = 'text/csv'): { ok: boolean; where: string } {
   const native = typeof window !== 'undefined' ? window.AndroidBluetoothNative : undefined;
   if (native && (how === 'save' ? native.saveFile : native.shareFile)) {
-    const res = JSON.parse((how === 'save' ? native.saveFile! : native.shareFile!)(fileName, 'text/csv', csv));
+    const res = JSON.parse((how === 'save' ? native.saveFile! : native.shareFile!)(fileName, mime, csv));
     return res.ok ? { ok: true, where: res.value?.where ?? (how === 'save' ? 'Downloads' : 'share sheet') } : { ok: false, where: res.error ?? 'failed' };
   }
   if (typeof document === 'undefined') return { ok: false, where: 'no document' };
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const url = URL.createObjectURL(new Blob([csv], { type: mime }));
   const a = document.createElement('a');
   a.href = url;
   a.download = fileName;

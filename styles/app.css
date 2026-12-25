@@ -3,10 +3,8 @@
 @tailwind utilities;
 
 :root {
-  --ink: #0a1417;
-  --ink-surface: #0f1a1e;
-  --teal: #65d6c2;
-  --fog: #9eb7bf;
+  --ink: #080c14;
+    --gold: #e8c89a;
 }
 
 html,
@@ -15,12 +13,13 @@ body,
   height: 100%;
   margin: 0;
   background: var(--ink);
-  color: #d9e6ea;
+  color: #f3f1ea;
   font-family:
-    'IBM Plex Sans',
-    ui-sans-serif,
+    'Archivo Variable',
     system-ui,
-    -apple-system;
+    -apple-system,
+    Roboto,
+    sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -29,7 +28,7 @@ body,
   height: 6px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1a262b;
+  background: #1a2538;
   border-radius: 10px;
 }
 ::-webkit-scrollbar-track {
@@ -40,9 +39,43 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Fine signal-trace dividers used throughout the Oscilloscope Atelier look. */
-.hr-trace {
-  background-image: linear-gradient(90deg, transparent, rgba(101, 214, 194, 0.3), transparent);
-  height: 1px;
-  border: none;
+.app-height {
+  height: 100vh;
+  height: 100dvh;
+}
+
+@keyframes air {
+  to {
+    stroke-dashoffset: -80;
+  }
+}
+.air {
+  animation: air 2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .air {
+    animation: none;
+  }
+}
+button:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* Sunburst dial face under the printed scale. */
+.dial {
+  aspect-ratio: 1;
+  max-width: min(440px, calc(100dvh - 90px));
+  min-width: 260px;
+}
+.dial::before {
+  content: '';
+  position: absolute;
+  inset: 1%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(8, 12, 20, 0) 40%, rgba(8, 12, 20, 0.6) 100%),
+    conic-gradient(from 20deg, #14223c, #24406f 12%, #14223c 25%, #1b3157 37%, #14223c 50%, #24406f 62%, #14223c 75%, #1b3157 87%, #14223c);
 }

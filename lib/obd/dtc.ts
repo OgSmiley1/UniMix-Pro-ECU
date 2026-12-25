@@ -14,6 +14,8 @@ export interface Dtc {
   ecu?: string;
   kind: DtcKind;
   description?: string;
+  /** UDS failure type byte (the "-11" in C1234-11), when the module gives one. */
+  failure?: number;
 }
 
 const DOMAIN: DtcDomain[] = ['P', 'C', 'B', 'U'];
@@ -93,10 +95,39 @@ export function dtcsFromResponse(
 }
 
 /**
+ * Codes from the manufacturer read services on any module:
+ * - 53: Toyota `53 <pairs>` or ISO 14230 `53 <count> <pairs>`. An odd number
+ *   of bytes after 53 means a count byte is present.
+ * - 58: `58 <count> (<hi> <lo> <status>)*`
+ * - 59 02: `59 02 <mask> (<hi> <lo> <failure type> <status>)*`
+ */
+export function dtcsFromEnhanced(raw: number[], ecu?: string): Dtc[] {
+  const out: Dtc[] = [];
+  const add = (hi: number, lo: number, kind: DtcKind, failure?: number) => {
+    const code = decodeDtc(hi, lo);
+    if (code) out.push({ code, raw: (hi << 8) | lo, domain: code[0] as DtcDomain, ecu, kind, ...(failure ? { failure } : {}) });
+  };
+  if (raw[0] === 0x53) {
+    const b = raw.slice(raw.length % 2 === 0 ? 2 : 1);
+    for (let i = 0; i + 1 < b.length; i += 2) add(b[i], b[i + 1], 'stored');
+  } else if (raw[0] === 0x58) {
+    for (let i = 2; i + 2 < raw.length; i += 3) add(raw[i], raw[i + 1], 'stored');
+  } else if (raw[0] === 0x59 && raw[1] === 0x02) {
+    for (let i = 3; i + 3 < raw.length; i += 4) {
+      const status = raw[i + 3];
+      // Bit 3 = confirmed, bit 2 = pending, bit 0 = failing now. Anything else was only "not tested yet".
+      if (status & 0x09) add(raw[i], raw[i + 1], 'stored', raw[i + 2]);
+      else if (status & 0x04) add(raw[i], raw[i + 1], 'pending', raw[i + 2]);
+    }
+  }
+  return out;
+}
+
+/**
  * Lookup table for DTCs this app explains in human language. We only
  * include SAE generic codes (P00xx–P0Fxx) and well-documented Toyota
- * manufacturer codes; anything else is shown with its raw code and
- * labelled "no stored description".
+ * manufacturer codes; anything else gets its general area and is marked as
+ * having no exact text.
  */
 export const DTC_DESCRIPTIONS: Record<string, string> = {
   P0010: 'Camshaft position actuator A circuit (bank 1)',
@@ -154,27 +185,88 @@ export const DTC_DESCRIPTIONS: Record<string, string> = {
   P0606: 'ECM/PCM processor fault',
   P0700: 'Transmission control system (MIL request)',
   P0750: 'Shift solenoid A',
-  P1100: 'Toyota: MAF sensor out of self-test range',
-  P1120: 'Toyota: accelerator pedal position sensor circuit',
-  P1125: 'Toyota: throttle control motor circuit',
-  P1300: 'Toyota: igniter circuit malfunction (ignition coil 1)',
+  P0100: 'Mass or Volume Air Flow Circuit Malfunction',
+  P0105: 'Manifold Absolute Pressure/Barometric Pressure Circuit',
+  P0106: 'MAP/Barometric Pressure Circuit Range/Performance',
+  P0112: 'Intake Air Temperature Circuit Low',
+  P0113: 'Intake Air Temperature Circuit High',
+  P0117: 'Engine Coolant Temperature Circuit Low',
+  P0118: 'Engine Coolant Temperature Circuit High',
+  P0122: 'Throttle/Pedal Position Sensor A Circuit Low',
+  P0123: 'Throttle/Pedal Position Sensor A Circuit High',
+  P0125: 'Insufficient Coolant Temp for Closed Loop Fuel Control',
+  P0131: 'O2 Sensor Circuit Low Voltage (Bank 1 Sensor 1)',
+  P0132: 'O2 Sensor Circuit High Voltage (Bank 1 Sensor 1)',
+  P0134: 'O2 Sensor Circuit No Activity Detected (Bank 1 Sensor 1)',
+  P0136: 'O2 Sensor Circuit (Bank 1 Sensor 2)',
+  P0161: 'O2 Sensor Heater Circuit (Bank 2 Sensor 2)',
+  P0191: 'Fuel Rail Pressure Sensor Circuit Range/Performance',
+  P0201: 'Injector Circuit Cylinder 1',
+  P0202: 'Injector Circuit Cylinder 2',
+  P0203: 'Injector Circuit Cylinder 3',
+  P0204: 'Injector Circuit Cylinder 4',
+  P0205: 'Injector Circuit Cylinder 5',
+  P0206: 'Injector Circuit Cylinder 6',
+  P0217: 'Engine Coolant Over Temperature Condition',
+  P0230: 'Fuel Pump Primary Circuit',
+  P0307: 'Cylinder 7 Misfire Detected',
+  P0308: 'Cylinder 8 Misfire Detected',
+  P0336: 'Crankshaft Position Sensor A Circuit Range/Performance',
+  P0341: 'Camshaft Position Sensor A Circuit Range/Performance (Bank 1)',
+  P0345: 'Camshaft Position Sensor A Circuit (Bank 2)',
+  P0351: 'Ignition Coil A Primary/Secondary Circuit',
+  P0352: 'Ignition Coil B Primary/Secondary Circuit',
+  P0353: 'Ignition Coil C Primary/Secondary Circuit',
+  P0354: 'Ignition Coil D Primary/Secondary Circuit',
+  P0355: 'Ignition Coil E Primary/Secondary Circuit',
+  P0356: 'Ignition Coil F Primary/Secondary Circuit',
+  P0443: 'EVAP Purge Control Valve Circuit',
+  P0455: 'EVAP Emission Control System Leak Detected (Large)',
+  P0456: 'EVAP Emission Control System Leak Detected (Very Small)',
+  P0506: 'Idle Control System RPM Lower Than Expected',
+  P0507: 'Idle Control System RPM Higher Than Expected',
+  P0562: 'System Voltage Low',
+  P0563: 'System Voltage High',
+  P0602: 'Control Module Programming Error',
+  P0705: 'Transmission Range Sensor Circuit',
+  P0715: 'Input/Turbine Speed Sensor A Circuit',
+  P0717: 'Input/Turbine Speed Sensor A Circuit No Signal',
+  P0741: 'Torque Converter Clutch Solenoid Performance/Stuck Off',
+  P2102: 'Throttle Actuator Control Motor Circuit Low',
+  P2103: 'Throttle Actuator Control Motor Circuit High',
+  P2111: 'Throttle Actuator Control System Stuck Open',
+  P2118: 'Throttle Actuator Control Motor Current Range/Performance',
+  P2195: 'O2 Sensor Signal Biased/Stuck Lean (Bank 1 Sensor 1)',
+  P2197: 'O2 Sensor Signal Biased/Stuck Lean (Bank 2 Sensor 1)',
+  P2714: 'Pressure Control Solenoid D Performance/Stuck Off',
+  P2757: 'Torque Converter Clutch Pressure Control Solenoid',
+  U0129: 'Lost Communication With Brake System Control Module',
   P1346: 'Toyota: VVT sensor circuit range/performance (bank 1)',
   P1349: 'Toyota: VVT system malfunction (bank 1)',
   P1354: 'Toyota: VVT system malfunction (bank 2)',
-  P1601: 'Toyota: ECM BAT line malfunction',
   P1604: 'Toyota: startability malfunction',
-  P1605: 'Toyota: knock control CPU malfunction',
-  P1633: 'Toyota: ECM malfunction (ETCS circuit)',
   U0100: 'Lost communication with ECM/PCM A',
   U0101: 'Lost communication with TCM',
   U0121: 'Lost communication with ABS control module',
   U0126: 'Lost communication with steering angle sensor',
   U0151: 'Lost communication with SRS control module',
-  B1100: 'Body: battery backup system malfunction',
   C1201: 'ABS/VSC: engine control system malfunction',
-  C1223: 'ABS: TRAC/VSC indicator circuit malfunction',
 };
 
-export function describeDtc(code: string): string | undefined {
-  return DTC_DESCRIPTIONS[code];
+/** What a code is about when its exact text is not in the table, from the SAE J2012 numbering. */
+const P0_AREAS: Record<string, string> = {
+  '0': 'fuel, air or auxiliary emission control', '1': 'fuel and air metering', '2': 'fuel and air metering (injectors)',
+  '3': 'ignition or misfire', '4': 'emission control', '5': 'speed, idle control or auxiliary inputs',
+  '6': 'engine computer and its outputs', '7': 'gearbox', '8': 'gearbox', '9': 'gearbox', A: 'hybrid drive',
+};
+const DOMAIN_AREAS = { P: 'engine or gearbox', C: 'chassis: brakes, steering or suspension', B: 'body: airbags, climate, doors or lights', U: 'communication between modules' };
+
+export function describeDtc(code: string): string {
+  const known = DTC_DESCRIPTIONS[code];
+  if (known) return known;
+  const cyl = /^P03(0[1-9]|1[0-2])$/.exec(code);
+  if (cyl) return `Cylinder ${Number(cyl[1])} misfire detected`;
+  const area = code.startsWith('P0') ? P0_AREAS[code[2]] : undefined;
+  const maker = ['1', '3'].includes(code[1]) && code[0] !== 'U' ? 'Manufacturer code' : 'Code';
+  return `${maker} for ${area ?? DOMAIN_AREAS[code[0] as DtcDomain]}. No exact text stored: look up ${code} in the Lexus repair manual.`;
 }

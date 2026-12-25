@@ -1,4 +1,4 @@
-import { isCanProtocol, Elm327 } from './elm327';
+import { Elm327, ElmFrame } from './elm327';
 import { decodeDtc, dtcsFromResponse, Dtc } from './dtc';
 import { PID_BY_CODE, decodeSupportedBitmap } from './pids';
 
@@ -13,6 +13,19 @@ export interface ReadingSample {
   ts: number;
   ok: boolean;
   error?: string;
+  /** Shown instead of a number for status-type readings, or raw bytes with no decoder. */
+  text?: string;
+  /** Data bytes behind the value, so an edited formula can be applied to them. */
+  bytes?: number[];
+  /** Where the value came from when it is not a standard engine reading. */
+  source?: 'toyota' | 'custom' | 'adapter';
+  /** True when the user changed this reading's name, unit or formula. */
+  edited?: boolean;
+}
+
+/** The engine's own frame when several computers answer: 7E8, 29-bit ..10, or K-line 10. */
+export function engineFrame(frames: ElmFrame[]): ElmFrame | undefined {
+  return frames.find((f) => f.ecu === '7E8' || f.ecu === '18DAF110' || f.ecu === '10') ?? frames[0];
 }
 
 /** Mode 01 PID read with full decoding. */
@@ -37,9 +50,20 @@ export async function readPid(
     };
   }
   // Pick the first frame whose service=0x41 and PID matches.
-  const frame =
-    resp.frames.find((f) => f.service === 0x41 && f.pid === pid) ??
-    resp.frames[0];
+  const frame = engineFrame(resp.frames.filter((f) => f.service === 0x41 && f.pid === pid));
+  if (!frame) {
+    return {
+      pid,
+      name: def?.name ?? `PID ${pid.toString(16)}`,
+      short: def?.short ?? `P${pid.toString(16).toUpperCase()}`,
+      unit: def?.unit ?? '',
+      value: null,
+      rawHex: resp.text,
+      ts,
+      ok: false,
+      error: 'The car refused this reading',
+    };
+  }
   const bytes = frame.data;
   if (!def) {
     return {
@@ -49,9 +73,11 @@ export async function readPid(
       unit: '',
       value: null,
       rawHex: resp.text,
+      ecu: frame.ecu,
+      bytes,
       ts,
-      ok: false,
-      error: 'No decoder for this PID',
+      ok: true,
+      text: bytes.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' '),
     };
   }
   if (bytes.length < def.bytes) {
@@ -78,7 +104,9 @@ export async function readPid(
     rawHex: resp.text,
     ecu: frame.ecu,
     ts,
-    ok: v !== null,
+    bytes,
+    ok: v !== null || !!def.text,
+    text: def.text?.(bytes),
   };
 }
 
@@ -92,8 +120,9 @@ export async function discoverSupportedPids(elm: Elm327): Promise<Set<number>> {
   for (const base of bases) {
     const resp = await elm.pid(0x01, base).catch(() => null);
     if (!resp || resp.error) break;
-    const f = resp.frames.find((x) => x.service === 0x41 && x.pid === base);
-    if (!f || f.data.length < 4) break;
+    // The gearbox answers too, with a much shorter list: use the engine's.
+    const f = engineFrame(resp.frames.filter((x) => x.service === 0x41 && x.pid === base && x.data.length >= 4));
+    if (!f) break;
     const pids = decodeSupportedBitmap(base, f.data);
     for (const p of pids) supported.add(p);
     // If the top bit of byte D is 0, the next bitmap isn't supported.
@@ -107,15 +136,17 @@ export async function discoverSupportedPids(elm: Elm327): Promise<Set<number>> {
 export async function readVin(elm: Elm327): Promise<string | null> {
   const resp = await elm.send('0902', { timeoutMs: 4000 });
   if (resp.error) return null;
-  const frame = resp.frames.find((f) => f.service === 0x49 && f.pid === 0x02);
-  if (!frame) return null;
-  // Message count byte precedes 17 ASCII bytes; keep only printable.
-  const ascii = frame.data
-    .slice(1)
+  const parts = resp.frames.filter((f) => f.service === 0x49 && f.pid === 0x02);
+  if (!parts.length) return null;
+  // CAN sends one message; K-line sends five, each with its own sequence byte.
+  const first = engineFrame(parts)!;
+  const ascii = parts
+    .filter((f) => f.ecu === first.ecu)
+    .flatMap((f) => f.data.slice(1))
     .map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : ''))
     .join('')
     .trim();
-  return ascii.length ? ascii : null;
+  return ascii.length >= 11 ? ascii : null;
 }
 
 /** Calibration ID (Mode 09 PID 04) and CVN (PID 06), where supported. */
@@ -135,42 +166,6 @@ export async function readCalibrationIds(
     if (ascii) out.push({ id: ascii, cvn: f.ecu });
   }
   return out;
-}
-
-export async function readDtcs(elm: Elm327): Promise<{ stored: Dtc[]; pending: Dtc[]; permanent: Dtc[] }> {
-  // Ask every computer (functional 7DF) so gearbox codes show too, then go
-  // back to the engine-only header used for fast live polling.
-  const restore = elm.currentHeader;
-  if (restore !== '7DF') await elm.setHeader('7DF').catch(() => undefined);
-  let stored, pending, permanent;
-  try {
-    stored = await elm.send('03', { timeoutMs: 4000 }).catch(() => null);
-    pending = await elm.send('07', { timeoutMs: 4000 }).catch(() => null);
-    permanent = await elm.send('0A', { timeoutMs: 4000 }).catch(() => null);
-  } finally {
-    if (restore !== '7DF') await elm.setHeader(restore).catch(() => undefined);
-  }
-
-  const parse = (resp: typeof stored, kind: Dtc['kind']) => {
-    if (!resp || resp.error) return [];
-    // A negative reply (7F 0A 11 = "not supported") is not a trouble code.
-    const frames = resp.frames.filter((f) => [0x43, 0x47, 0x4a].includes(f.service));
-    return frames.flatMap((f) => dtcsFromResponse(f.raw, kind, f.ecu, isCanProtocol(elm.protocol)));
-  };
-
-  return {
-    stored: parse(stored, 'stored'),
-    pending: parse(pending, 'pending'),
-    permanent: parse(permanent, 'permanent'),
-  };
-}
-
-/** Mode 04 — clear emissions-related DTCs and freeze frame. */
-export async function clearDtcs(elm: Elm327): Promise<boolean> {
-  const resp = await elm.send('04', { timeoutMs: 4000 });
-  if (resp.error) return false;
-  // Positive response is 0x44 with no data.
-  return resp.frames.some((f) => f.service === 0x44);
 }
 
 /** Mode 01 PID 01 readiness monitors. */
