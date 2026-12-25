@@ -5,6 +5,7 @@ cannot be created from the build session, so verified builds are kept here.
 
 | File | Version | Built from | SHA-256 |
 | --- | --- | --- | --- |
+| AutiQ-Garage-0.4.0.apk | versionCode 4 · 0.4.0 · debug-signed | ad61320 | `8c4df1728a1409d75a0948ba0873753d629fd72596895fae25dfa012a5a1f2dd` |
 | AutiQ-Garage-0.3.0.apk | versionCode 3 · 0.3.0 · debug-signed | 92e861c | `70e9e456221faca3df0f2173250565bd4824cadb987e0cfc7240baf68612f6f5` |
 | AutiQ-Garage-0.2.0.apk | versionCode 2 · 0.2.0 · debug-signed | 2757f15 | `acb8140e5ed36b30655190b4732c79a53058759f04a0a057dde2b0b56c4d62ad` |
 
