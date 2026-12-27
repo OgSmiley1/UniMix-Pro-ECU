@@ -232,6 +232,7 @@ export const DTC_DESCRIPTIONS: Record<string, string> = {
   P0715: 'Input/Turbine Speed Sensor A Circuit',
   P0717: 'Input/Turbine Speed Sensor A Circuit No Signal',
   P0741: 'Torque Converter Clutch Solenoid Performance/Stuck Off',
+  P0761: 'Shift Solenoid C Performance/Stuck Off',
   P2102: 'Throttle Actuator Control Motor Circuit Low',
   P2103: 'Throttle Actuator Control Motor Circuit High',
   P2111: 'Throttle Actuator Control System Stuck Open',

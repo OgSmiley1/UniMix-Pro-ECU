@@ -13,8 +13,8 @@ android {
         applicationId = "com.autiq.garage"
         minSdk = 23
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.4.1"
         resourceConfigurations += listOf("en")
     }
 

@@ -348,7 +348,8 @@ export class Elm327 {
         await ok('ATFCSM1');
         this.subAddress = parseInt(t.sub, 16);
       }
-      return await (obdRange ? fn() : this.withTiming('0', '32', fn));
+      // Full reply time for every module: a cut-off answer turns up later, under the next one's name.
+      return await this.withTiming('0', '64', fn);
     } finally {
       this.subAddress = null;
       if (t.sub) {

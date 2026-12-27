@@ -16,6 +16,7 @@ interface Props {
   disabled: boolean;
   /** Clearing is blocked while driving and warned about while the engine runs. */
   moving: boolean;
+  speed: number;
   running: boolean;
   onScan: () => void;
   onDeepSearch: () => void;
@@ -42,7 +43,7 @@ const day = (t: number) => new Date(t).toLocaleDateString(undefined, { day: 'num
 const noteText = (n: CodeNote) => (n.kind === 'new' ? 'First time seen' : n.kind === 'back' ? `Came back after the clear on ${day(n.since)}` : `Seen since ${day(n.since)}`);
 const count = (n: number) => (n === 0 ? 'No codes' : n === 1 ? '1 code' : `${n} codes`);
 
-export const CodesPanel: React.FC<Props> = ({ reports, clears, notes, busy, progress, disabled, moving, running, onScan, onDeepSearch, onClear, onShare, freezeFrame, readiness }) => {
+export const CodesPanel: React.FC<Props> = ({ reports, clears, notes, busy, progress, disabled, moving, speed, running, onScan, onDeepSearch, onClear, onShare, freezeFrame, readiness }) => {
   const [asking, setAsking] = useState<ModuleReport[] | null>(null);
   const [withSafety, setWithSafety] = useState(false);
   const there = (reports ?? []).filter((r) => r.status === 'read' || r.status === 'refused');
@@ -83,6 +84,7 @@ export const CodesPanel: React.FC<Props> = ({ reports, clears, notes, busy, prog
         <Btn tone="main" onClick={onScan} disabled={busy || disabled}>{busy ? 'Working...' : reports ? 'Read again' : 'Read all modules'}</Btn>
         <Btn tone="danger" onClick={() => { setWithSafety(false); setAsking(all); }} disabled={busy || disabled || moving || all.length === 0}>Clear all codes</Btn>
       </div>
+      {moving && !!reports && <p role="status" className="text-[14px] leading-relaxed" style={{ color: C.amber }}>Clearing is off because the car reports {Math.round(speed)} km/h. Stop the car, ignition ON and engine off, then clear.</p>}
       {!reports && !busy && <p className="text-[14px] leading-relaxed" style={{ color: C.soft }}>Turn the ignition ON. Read first, then clear: the app needs to know which modules are there. Live gauges pause while it works.</p>}
       {busy && progress && <Card><Progress {...progress} /></Card>}
 

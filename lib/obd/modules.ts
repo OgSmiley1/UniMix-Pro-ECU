@@ -92,13 +92,22 @@ const pendingOnly = (r: ElmResponse | null) => !!r && r.frames.length > 0 && r.f
  * Ask, record the exchange, and give a module that says "busy, wait" (7F xx 78)
  * a longer listening window. Never repeats a request that changes the car.
  */
-async function ask(elm: Elm327, cmd: string, log: ModuleReport['exchange'], repeatable = true): Promise<ElmResponse | null> {
-  const go = async () => {
+async function ask(elm: Elm327, cmd: string, log: ModuleReport['exchange'], repeatable = true, from?: CanTarget): Promise<ElmResponse | null> {
+  let foreign = false;
+  const once = async () => {
     const r = await elm.send(cmd, { timeoutMs: 6000 }).catch((e: Error) => ({ cmd, text: e.message, frames: [], error: e.message, elapsedMs: 0 }) as ElmResponse);
     log.push({ sent: cmd, reply: r.text });
     return r;
   };
+  // Only the module asked may answer. A late reply from another computer is not its code.
+  const go = async () => {
+    const r = await once();
+    const own = from ? r.frames.filter((f) => sameModule(f, from)) : r.frames;
+    foreign = r.frames.length > 0 && own.length === 0;
+    return { ...r, frames: own };
+  };
   let r = await go();
+  if (repeatable && foreign) r = await go();
   // Line noise is worth one more try, but never for a request that changes the car.
   if (repeatable && r.error && TRANSIENT.test(r.error)) r = await go();
   // "Busy, ask again" means nothing was done yet, so repeating is safe for any request.
@@ -123,7 +132,7 @@ async function readObdCodes(elm: Elm327, m: CarModule, log: ModuleReport['exchan
   let supported = false;
   let answered = false;
   for (const [cmd, kind] of [['03', 'stored'], ['07', 'pending'], ['0A', 'permanent']] as [string, DtcKind][]) {
-    const r = await ask(elm, cmd, log);
+    const r = await ask(elm, cmd, log, true, m);
     if (r?.frames.some((f) => sameModule(f, m))) answered = true;
     else if (cmd === '03') break; // nobody home: skip the other two
     for (const f of r?.frames ?? []) {
@@ -151,7 +160,7 @@ export async function readModule(elm: Elm327, m: CarModule): Promise<ModuleRepor
       let service: number | undefined;
       const replies = new Map<string, ElmResponse | null>();
       const once = async (cmd: string) => {
-        if (!replies.has(cmd)) replies.set(cmd, await ask(elm, cmd, exchange));
+        if (!replies.has(cmd)) replies.set(cmd, await ask(elm, cmd, exchange, true, m));
         return replies.get(cmd)!;
       };
       if (obdAddress(m)) {
@@ -262,7 +271,7 @@ export async function discoverModules(
         elm.withTiming('0', '19', async () => {
           for (const cmd of ['3E', '3E00']) {
             const r = await elm.send(cmd, { timeoutMs: 1500 }).catch(() => null);
-            if (r?.frames.length) return true;
+            if (r?.frames.some((f) => sameModule(f, m))) return true;
           }
           return false;
         }),
@@ -293,12 +302,14 @@ export async function clearModule(elm: Elm327, before: ModuleReport, settleMs = 
   const count = before.codes.length;
   let accepted = false;
   let refusal: number | undefined;
+  // Shared-address cars have no single sender to insist on.
+  const from = m.id.startsWith('F:') ? undefined : m;
   const group = async (forms: string[]) => {
     for (const form of forms) {
-      let r = await ask(elm, form, exchange, false);
+      let r = await ask(elm, form, exchange, false, from);
       // "Not in this session": open the module's diagnostic session, which ends by itself, and ask again.
-      if ([0x7e, 0x7f].includes(negative(r)?.data[1] ?? 0) && positive(await ask(elm, '1003', exchange, false), 0x10)) {
-        r = await ask(elm, form, exchange, false);
+      if ([0x7e, 0x7f].includes(negative(r)?.data[1] ?? 0) && positive(await ask(elm, '1003', exchange, false, from), 0x10)) {
+        r = await ask(elm, form, exchange, false, from);
       }
       // "Still working" means it took the request: do not send another.
       if (positive(r, parseInt(form.slice(0, 2), 16)) || pendingOnly(r)) {

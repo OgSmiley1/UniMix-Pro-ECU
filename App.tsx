@@ -364,6 +364,7 @@ const App: React.FC = () => {
             progress={progress}
             disabled={linkDown || !!job}
             moving={speed > 0}
+            speed={speed}
             running={rpm > 0}
             onScan={() => void scan()}
             onDeepSearch={() => void deepSearch()}
