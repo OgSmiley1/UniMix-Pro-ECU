@@ -17,8 +17,8 @@ android {
         applicationId = "com.autiq.garage"
         minSdk = 23
         targetSdk = 34
-        versionCode = if (pro) 12 else 5
-        versionName = if (pro) "0.5.4" else "0.4.1"
+        versionCode = if (pro) 13 else 5
+        versionName = if (pro) "0.5.5" else "0.4.1"
         resValue("string", "app_name", if (pro) "AutiQ Garage PRO" else "AutiQ Garage")
         resourceConfigurations += listOf("en")
     }
