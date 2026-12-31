@@ -5,6 +5,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// PRO ships the web code in ../../autiq-pro/web instead of the Vite build:
+//   gradle :app:assembleDebug -Ppro
+val pro = project.hasProperty("pro")
+
 android {
     namespace = "com.autiq.garage"
     compileSdk = 34
@@ -13,12 +17,14 @@ android {
         applicationId = "com.autiq.garage"
         minSdk = 23
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = if (pro) 13 else 5
+        versionName = if (pro) "0.5.5" else "0.4.1"
+        resValue("string", "app_name", if (pro) "AutiQ Garage PRO" else "AutiQ Garage")
         resourceConfigurations += listOf("en")
     }
 
     buildFeatures {
+        resValues = true
         viewBinding = false
     }
 
@@ -57,7 +63,7 @@ android {
 // keeps the Android project self-contained but always in sync with the
 // web code — no manual copy step.
 val syncWeb = tasks.register<Copy>("syncWeb") {
-    val distDir = rootProject.projectDir.parentFile.resolve("dist")
+    val distDir = rootProject.projectDir.parentFile.resolve(if (pro) "autiq-pro/web" else "dist")
     val outDir = project.file("src/main/assets/web")
     from(distDir)
     into(outDir)

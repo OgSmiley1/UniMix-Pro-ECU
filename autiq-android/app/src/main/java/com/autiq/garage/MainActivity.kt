@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
         )
         // Workshop feel: ink surface before web content paints.
-        window.decorView.setBackgroundColor(0xFF0A1417.toInt())
+        window.decorView.setBackgroundColor(0xFF080C14.toInt())
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         )
