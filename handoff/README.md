@@ -11,7 +11,7 @@ Android OBD app for a 2008 Lexus IS 300 (GSE22, 3GR-FE V6, CAN 11-bit 500k), use
 | Path | What it is |
 | --- | --- |
 | `autiq-pro/web/` | PRO app web code. Only the built, minified form exists; edit it with care |
-| `lib/`, `src/`, `components/` | TypeScript source of the standard app (0.4.1). PRO is NOT built from it |
+| `lib/`, `components/` | TypeScript source of the standard app (0.4.1). PRO is NOT built from it |
 | `autiq-android/` | Android WebView host with the Bluetooth bridge |
 | `tests/` | `npx vitest run` |
 | `tools/sim-car/run.sh` | Runs the PRO app against a simulated car |
